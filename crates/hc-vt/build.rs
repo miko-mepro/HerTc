@@ -31,7 +31,27 @@ fn main() {
         "-Dcpu=baseline",
     ]);
     // Cross-compiling (the static musl Linux build): Zig must target it too.
-    if target != host {
+    if target.contains("apple") {
+        build.arg("-Demit-xcframework=false");
+    }
+    let windows = target.contains("windows");
+    if windows {
+        // Avoid building simdutf/highway against incompatible MSVC headers.
+        build.arg("-Dsimd=false");
+    }
+    if cfg!(windows) && zig.is_absolute() {
+        let root = PathBuf::from(std::env::var_os("SystemRoot").expect("SystemRoot"));
+        build.env(
+            "PATH",
+            std::env::join_paths([
+                zig.parent().unwrap().to_owned(),
+                root.join("System32"),
+                root,
+            ])
+            .unwrap(),
+        );
+    }
+    if target != host || windows {
         build.arg(format!("-Dtarget={}", zig_target(&target)));
     }
     let status = build
@@ -50,13 +70,14 @@ fn main() {
     // the shared one.
     let lib = out.join("lib");
     std::fs::create_dir_all(&lib).unwrap();
-    std::fs::copy(
-        out.join("zig-out/lib").join("libghostty-vt.a"),
-        lib.join("libghostty-vt.a"),
-    )
-    .unwrap();
+    let (archive, name) = if windows {
+        ("ghostty-vt-static.lib", "ghostty-vt-static")
+    } else {
+        ("libghostty-vt.a", "ghostty-vt")
+    };
+    std::fs::copy(out.join("zig-out/lib").join(archive), lib.join(archive)).unwrap();
     println!("cargo:rustc-link-search=native={}", lib.display());
-    println!("cargo:rustc-link-lib=static=ghostty-vt");
+    println!("cargo:rustc-link-lib=static={name}");
 }
 
 /// Cargo's target triple as Zig names it: `x86_64-unknown-linux-musl` ->

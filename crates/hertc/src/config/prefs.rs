@@ -93,6 +93,13 @@ fn state_home() -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(|| {
             std::env::var_os("HOME")
+                .or_else(|| {
+                    if cfg!(windows) {
+                        std::env::var_os("USERPROFILE")
+                    } else {
+                        None
+                    }
+                })
                 .map(PathBuf::from)
                 .unwrap_or_default()
                 .join(".local")

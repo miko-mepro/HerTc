@@ -2,13 +2,20 @@
 //! 宿主剪贴板和文件拖放的图片读取。
 
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+#[cfg(unix)]
+use std::path::Path;
+#[cfg(unix)]
 use std::process::Stdio;
 use std::time::Duration;
 
+#[cfg(unix)]
 use tokio::io::AsyncReadExt;
+#[cfg(unix)]
 use tokio::process::Command;
-use tokio::time::{Instant, timeout, timeout_at};
+use tokio::time::timeout;
+#[cfg(unix)]
+use tokio::time::{Instant, timeout_at};
 
 const MAX_BYTES: usize = 8 * 1024 * 1024;
 const READ_TIMEOUT: Duration = Duration::from_secs(2);
@@ -113,16 +120,17 @@ fn clipboard_paths(text: &str) -> impl Iterator<Item = (PathBuf, &'static str)> 
 
 async fn read_file(path: PathBuf, extension: &'static str) -> Result<Option<Image>, ReadError> {
     let task = tokio::task::spawn_blocking(move || {
+        #[cfg(unix)]
         use std::os::unix::fs::OpenOptionsExt;
 
         if !path.metadata()?.is_file() {
             return Ok(Vec::new());
         }
         // 防止检查和打开之间替换成 FIFO 时阻塞读线程。
-        let file = std::fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NONBLOCK)
-            .open(path)?;
+        let mut options = std::fs::OpenOptions::new();
+        #[cfg(unix)]
+        options.custom_flags(libc::O_NONBLOCK);
+        let file = options.read(true).open(path)?;
         let mut bytes = Vec::new();
         if file.metadata()?.is_file() {
             file.take((MAX_BYTES + 1) as u64).read_to_end(&mut bytes)?;

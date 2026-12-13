@@ -2,4 +2,5 @@
 .zig-version text eol=lf
 crates/hertc/src/integration/assets/** text eol=lf
 distribution/*.json text eol=lf
-distribution/hertc-linux-x86_64 binary -text
+distribution/*.ps1 text eol=lf
+distribution/hertc-* binary export-ignore

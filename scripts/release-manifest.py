@@ -27,8 +27,13 @@ MANIFEST_PATH = ROOT / "distribution" / "latest.json"
 CARGO_PATH = ROOT / "Cargo.toml"
 ANNOUNCEMENT_PATH = ROOT / "distribution" / "product-announcement.json"
 
-# 平台标识到发布资产名的映射；首个发行版只有 linux-x86_64。
-PLATFORM_ASSETS = {"linux-x86_64": "hertc-linux-x86_64"}
+PLATFORM_ASSETS = {
+    "linux-x86_64": "hertc-linux-x86_64",
+    "linux-aarch64": "hertc-linux-aarch64",
+    "macos-x86_64": "hertc-macos-x86_64",
+    "macos-aarch64": "hertc-macos-aarch64",
+    "windows-x86_64": "hertc-windows-x86_64.exe",
+}
 
 SHA256_RE = re.compile(r"[0-9a-f]{64}")
 VERSION_RE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
@@ -173,7 +178,6 @@ def release_assets_base(explicit: str | None) -> str:
     if not base:
         raise ManifestError(
             "缺少发布资产基址：传 --assets-base 或设 HERDC_RELEASES_URL"
-            "（仓库托管地址在 add-release-distribution 的 5.1 任务确认后固定）"
         )
     return base.rstrip("/")
 
@@ -189,7 +193,7 @@ def command_update(args: argparse.Namespace) -> int:
     for platform, path in assets.items():
         name = PLATFORM_ASSETS[platform]
         urls[platform] = {
-            "url": f"{base}/download/v{version}/{name}",
+            "url": f"{base}/{name}",
             "sha256": sha256_file(path),
         }
 
@@ -311,6 +315,16 @@ def command_check(args: argparse.Namespace) -> int:
             )
 
     assets = canonical["assets"]
+    if args.distribution:
+        if set(assets) != set(PLATFORM_ASSETS):
+            raise ManifestError("发布需要完整的五个平台安装文件")
+        for platform, name in PLATFORM_ASSETS.items():
+            path = Path(args.distribution) / name
+            entry = assets[platform]
+            if not path.is_file() or sha256_file(path) != entry["sha256"]:
+                raise ManifestError(f"{name} 缺失或 SHA-256 与 manifest 不一致")
+            if not entry["url"].endswith(f"/distribution/{name}"):
+                raise ManifestError(f"{name} URL 必须指向仓库里的 distribution 目录")
     if assets:
         entry = canonical["releases"].get(cargo_version)
         if not isinstance(entry, dict):
@@ -355,6 +369,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     check = subparsers.add_parser("check", help="校验 manifest 与版本、tag 一致")
     check.add_argument("--tag", default=None, help="发布 tag，形如 v0.1.0")
+    check.add_argument("--distribution", help="核对发布目录的全部平台文件与 SHA-256")
     check.add_argument("--manifest", default=str(MANIFEST_PATH))
     check.set_defaults(handler=command_check)
 

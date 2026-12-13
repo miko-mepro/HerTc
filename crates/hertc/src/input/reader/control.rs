@@ -1,8 +1,13 @@
 // 改编自 hc-tui 的 reader/control.rs（Apache-2.0）。
 //! 唤醒 poll 和等待 channel 容量的 worker，协调 stdin 交接。
 
-use std::io::{self, Write};
+use std::io;
+#[cfg(unix)]
+use std::io::Write;
+#[cfg(unix)]
 use std::os::unix::net::UnixStream;
+#[cfg(unix)]
+type Signals = signal_hook::iterator::Handle;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Condvar, Mutex};
 
@@ -27,15 +32,17 @@ pub(super) struct Control {
     queries: AtomicU8,
     mouse_capture: AtomicBool,
     resize: AtomicBool,
+    #[cfg(unix)]
     wake: UnixStream,
-    signals: signal_hook::iterator::Handle,
+    #[cfg(unix)]
+    signals: Signals,
     changed: Notify,
 }
 
 impl Control {
     pub(super) fn new(
-        wake: UnixStream,
-        signals: signal_hook::iterator::Handle,
+        #[cfg(unix)] wake: UnixStream,
+        #[cfg(unix)] signals: Signals,
         mouse_capture: bool,
     ) -> Self {
         Self {
@@ -44,7 +51,9 @@ impl Control {
             queries: AtomicU8::new(0),
             mouse_capture: AtomicBool::new(mouse_capture),
             resize: AtomicBool::new(false),
+            #[cfg(unix)]
             wake,
+            #[cfg(unix)]
             signals,
             changed: Notify::new(),
         }
@@ -52,6 +61,7 @@ impl Control {
 
     fn wake(&self) {
         // socket 写满时已有唤醒字节，待处理状态由字段保存。
+        #[cfg(unix)]
         let _ = (&self.wake).write(&[1]);
         self.changed.notify_one();
     }
@@ -59,6 +69,7 @@ impl Control {
     pub(super) fn stop(&self) {
         self.state.lock().unwrap().stopped = true;
         self.pause_changed.notify_all();
+        #[cfg(unix)]
         self.signals.close();
         self.wake();
     }

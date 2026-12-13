@@ -2,16 +2,23 @@
 //! 宿主 stdin 的读取者。交接给编辑器前等待 worker 确认释放读取权。
 
 mod control;
+#[cfg(windows)]
+mod windows;
 mod worker;
 
+#[cfg(unix)]
 use std::fs::File;
 use std::io;
+#[cfg(unix)]
 use std::os::fd::AsFd;
+#[cfg(unix)]
 use std::os::unix::net::UnixStream;
 use std::sync::Arc;
 use std::thread::{Builder, JoinHandle};
 
+#[cfg(unix)]
 use signal_hook::consts::SIGWINCH;
+#[cfg(unix)]
 use signal_hook::iterator::Signals;
 use tokio::sync::mpsc;
 
@@ -30,15 +37,28 @@ pub struct Reader {
 
 impl Reader {
     pub fn spawn(mouse_capture: bool) -> io::Result<Self> {
+        #[cfg(windows)]
+        let input = windows::Console::open()?;
+        #[cfg(unix)]
         let input = File::from(io::stdin().as_fd().try_clone_to_owned()?);
         let (tx, events) = mpsc::channel(INPUT_CAPACITY);
+        #[cfg(unix)]
         let (wake_read, wake_write) = UnixStream::pair()?;
+        #[cfg(unix)]
         wake_read.set_nonblocking(true)?;
+        #[cfg(unix)]
         wake_write.set_nonblocking(true)?;
+        #[cfg(unix)]
         let mut signals = Signals::new([SIGWINCH])?;
         let mut reader = Self {
             events,
-            control: Arc::new(Control::new(wake_write, signals.handle(), mouse_capture)),
+            control: Arc::new(Control::new(
+                #[cfg(unix)]
+                wake_write,
+                #[cfg(unix)]
+                signals.handle(),
+                mouse_capture,
+            )),
             input: None,
             signals: None,
         };
@@ -46,22 +66,31 @@ impl Reader {
         let control = reader.control.clone();
         let runtime = tokio::runtime::Handle::current();
         reader.input = Some(Builder::new().name("hertc-input".into()).spawn(move || {
-            if let Err(error) = worker::run(input, wake_read, &control, &tx, &runtime) {
+            if let Err(error) = worker::run(
+                input,
+                #[cfg(unix)]
+                wake_read,
+                &control,
+                &tx,
+                &runtime,
+            ) {
                 control.fail(error);
             }
             control.stop();
         })?);
 
+        #[cfg(unix)]
         let control = reader.control.clone();
-        reader.signals = Some(
-            Builder::new()
-                .name("hertc-sigwinch".into())
-                .spawn(move || {
+        #[cfg(unix)]
+        {
+            reader.signals = Some(Builder::new().name("hertc-sigwinch".into()).spawn(
+                move || {
                     for _ in signals.forever() {
                         control.resize();
                     }
-                })?,
-        );
+                },
+            )?);
+        }
         Ok(reader)
     }
 

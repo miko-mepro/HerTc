@@ -1,10 +1,15 @@
 // 改编自 hc-tui 的 reader/worker.rs 与 herdr 的 raw_input.rs（Apache-2.0）。
 //! 按 poll 就绪读取 stdin。消费者接收当前批次后再继续读。
 
+#[cfg(windows)]
+use super::windows::Console as File;
 use std::collections::VecDeque;
+#[cfg(unix)]
 use std::fs::File;
 use std::io::{self, Read};
+#[cfg(unix)]
 use std::os::fd::AsRawFd;
+#[cfg(unix)]
 use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
@@ -19,7 +24,7 @@ use crate::input::raw_input::RawInputByteFramer;
 
 pub(super) fn run(
     mut input: File,
-    mut wake: UnixStream,
+    #[cfg(unix)] mut wake: UnixStream,
     control: &Control,
     events: &mpsc::Sender<Event>,
     runtime: &Handle,
@@ -72,38 +77,47 @@ pub(super) fn run(
                 remaining.as_millis().max(1) as i32
             }
         });
-        let mut fds = [
-            libc::pollfd {
-                fd: input.as_raw_fd(),
-                events: libc::POLLIN,
-                revents: 0,
-            },
-            libc::pollfd {
-                fd: wake.as_raw_fd(),
-                events: libc::POLLIN,
-                revents: 0,
-            },
-        ];
-        // SAFETY: 两个 fd 在调用期间保持有效，poll 只写对应的 revents。
-        let ready = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, timeout) };
-        if ready < 0 {
-            let error = io::Error::last_os_error();
-            if error.kind() == io::ErrorKind::Interrupted {
+        #[cfg(unix)]
+        let ready = {
+            let mut fds = [
+                libc::pollfd {
+                    fd: input.as_raw_fd(),
+                    events: libc::POLLIN,
+                    revents: 0,
+                },
+                libc::pollfd {
+                    fd: wake.as_raw_fd(),
+                    events: libc::POLLIN,
+                    revents: 0,
+                },
+            ];
+            // SAFETY: 两个 fd 在调用期间保持有效，poll 只写对应的 revents。
+            let ready = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, timeout) };
+            if ready < 0 {
+                let error = io::Error::last_os_error();
+                if error.kind() == io::ErrorKind::Interrupted {
+                    continue;
+                }
+                return Err(error);
+            }
+            if fds[1].revents != 0 {
+                let _ = wake.read(&mut chunk);
+                // 查询与交接先于同一轮就绪的 stdin。
                 continue;
             }
-            return Err(error);
-        }
-        if fds[1].revents != 0 {
-            let _ = wake.read(&mut chunk);
-            // 查询与交接先于同一轮就绪的 stdin。
-            continue;
-        }
+            ready
+        };
+        #[cfg(windows)]
+        let ready = match input.wait(timeout, control)? {
+            Some(ready) => ready,
+            None => continue,
+        };
         if ready == 0 {
             pending.extend(events_from_framed_chunks(framer.flush_timeout()));
             deadline = framer.needs_timeout().then(|| {
                 Instant::now() + Duration::from_millis(framer.held_input_flush_timeout_ms() as u64)
             });
-        } else if fds[0].revents != 0 {
+        } else {
             match input.read(&mut chunk) {
                 Ok(0) => {
                     pending.extend(events_from_framed_chunks(framer.finish()));

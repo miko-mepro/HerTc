@@ -1,0 +1,59 @@
+name: Build hertc
+on:
+  workflow_dispatch:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: ubuntu-24.04, target: x86_64-unknown-linux-musl, asset: linux-x86_64}
+          - {runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, asset: linux-aarch64}
+          - {runner: macos-15-intel, target: x86_64-apple-darwin, asset: macos-x86_64}
+          - {runner: macos-15, target: aarch64-apple-darwin, asset: macos-aarch64}
+          - {runner: windows-2022, target: x86_64-pc-windows-msvc, asset: windows-x86_64.exe}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    env:
+      TARGET: ${{ matrix.target }}
+      ASSET: hertc-${{ matrix.asset }}
+      CARGO_TARGET_DIR: target
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+      - if: runner.os != 'Windows'
+        run: |
+          ./scripts/toolchain.sh rustup target add "$TARGET"
+          export RUSTFLAGS="--remap-path-prefix=$HOME=/home/user --remap-path-prefix=$GITHUB_WORKSPACE=/repo/hertc"
+          ./scripts/toolchain.sh cargo build --release --locked --target "$TARGET" -p hertc
+          cp "target/$TARGET/release/hertc" "$ASSET"
+          file "$ASSET"
+          if [[ $TARGET == *linux* ]]; then file "$ASSET" | grep -Eq 'statically linked|static-pie linked'; fi
+      - if: runner.os == 'Windows'
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.16.0
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:ZIG = (Get-Command zig.exe).Source
+          $env:RUSTFLAGS = "-C target-feature=+crt-static --remap-path-prefix=$HOME=/home/user --remap-path-prefix=$env:GITHUB_WORKSPACE=/repo/hertc"
+          cargo build --release --locked --target $env:TARGET -p hertc 2>&1 | Tee-Object -FilePath build.log
+          if ($LASTEXITCODE) {
+            Get-Content build.log | Select-String 'error: |fatal error|error\[|panicked|LNK[0-9]' | Select-Object -First 8 | ForEach-Object { Write-Host "::error::$($_.Line.Substring(0,[Math]::Min(400,$_.Line.Length)))" }
+            exit 1
+          }
+          Copy-Item "target/$env:TARGET/release/hertc.exe" $env:ASSET
+      - shell: bash
+        run: |
+          version=$(awk '/^version = / {gsub(/"/, "", $3); print $3; exit}' Cargo.toml)
+          "./$ASSET" --version | grep -Fx "hertc $version"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.ASSET }}
+          path: ${{ env.ASSET }}
+          if-no-files-found: error

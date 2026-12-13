@@ -522,10 +522,11 @@ checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
 name = "hertc"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64",
  "crossterm",
+ "getrandom 0.3.4",
  "hc-proto",
  "hc-vt",
  "hertc-agent",
@@ -540,11 +541,12 @@ dependencies = [
  "toml",
  "unicode-segmentation",
  "unicode-width",
+ "windows-sys",
 ]
 
 [[package]]
 name = "hertc-agent"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "regex",
  "serde",
@@ -553,7 +555,7 @@ dependencies = [
 
 [[package]]
 name = "hertc-engine"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64",
  "hc-proto",

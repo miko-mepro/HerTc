@@ -1,5 +1,5 @@
 #!/bin/sh
-# hertc 安装器：取 latest.json manifest，校验 sha256 后安装静态二进制，并检查 herdr-core。
+# hertc 安装器：取 latest.json manifest，校验 sha256 后安装对应平台的程序，并检查 herdr-core。
 #
 #   curl -fsSL <releases>/install.sh | sh
 #   HERDC_VERSION=0.1.0 sh install.sh        # 固定版本（取 manifest 的 releases 条目）
@@ -13,10 +13,7 @@
 set -eu
 
 BIN=hertc
-ASSET=hertc-linux-x86_64
-PLATFORM=linux-x86_64
-
-# manifest 与 install.sh 由 raw 提供，资产由 Release 提供。
+# manifest、安装脚本和程序都从仓库 distribution 目录下载。
 DEFAULT_RELEASES_URL='https://raw.githubusercontent.com/miko-mepro/HerTc/HEAD/distribution'
 RELEASES_URL=${HERDC_RELEASES_URL:-$DEFAULT_RELEASES_URL}
 RELEASES_URL=${RELEASES_URL%/}
@@ -39,13 +36,18 @@ detect_platform() {
     os=$(uname -s 2>/dev/null || echo unknown)
     arch=$(uname -m 2>/dev/null || echo unknown)
     case "$os" in
-        Linux) ;;
-        *) die "不支持的操作系统 $os；当前只有 $PLATFORM 发行版（需要 Linux x86_64）" ;;
+        Linux) os=linux ;;
+        Darwin) os=macos
+            if [ "$(sysctl -in sysctl.proc_translated 2>/dev/null || true)" = 1 ]; then arch=arm64; fi ;;
+        *) die "支持 Linux 和 macOS；Windows x64 请在 PowerShell 运行 install.ps1" ;;
     esac
     case "$arch" in
-        x86_64|amd64) ;;
-        *) die "不支持的架构 $arch；当前只有 $PLATFORM 发行版（需要 Linux x86_64）" ;;
+        x86_64|amd64) arch=x86_64 ;;
+        arm64|aarch64) arch=aarch64 ;;
+        *) die "不支持的架构 ${arch}，需要 x86_64 或 ARM64" ;;
     esac
+    PLATFORM=$os-$arch
+    ASSET=hertc-$PLATFORM
     log "平台 $PLATFORM"
 }
 
@@ -144,9 +146,9 @@ check_core() {
         die "无法从 '$hc_path --version' 读出 X.Y.Z；本版本 hertc 需要 hc >= $min_version"
     fi
     if ! version_at_least "$installed" "$min_version"; then
-        die "hc $installed 低于本版本 hertc 需要的 $min_version；请先执行 hc update"
+        die "hc $installed 低于本版本 hertc 需要的 ${min_version}；请先执行 hc update"
     fi
-    log "herdr-core hc $installed（要求 >= $min_version）"
+    log "herdr-core hc ${installed}（要求 >= ${min_version}）"
 }
 
 # --- 状态目录 ---------------------------------------------------------------
@@ -220,7 +222,7 @@ EOF
 install_binary() {
     url=$1
     expected=$2
-    log "下载 $ASSET（版本 $version）"
+    log "下载 ${ASSET}（版本 ${version}）"
     curl -fsSL --retry 3 --connect-timeout 10 --max-time 300 "$url" -o "$WORK/$ASSET" ||
         die "下载失败：$url"
 
@@ -231,7 +233,7 @@ install_binary() {
     esac
     actual=$(printf '%s' "$actual" | tr 'A-F' 'a-f')
     if [ "$actual" != "$expected" ]; then
-        die "下载文件的 sha256 是 $actual，与 manifest 的 $expected 不一致；已中止，原有 $BIN 未改动"
+        die "下载文件的 sha256 是 ${actual}，与 manifest 的 $expected 不一致；已中止，原有 $BIN 未改动"
     fi
     log "sha256 校验通过：$expected"
 
@@ -304,8 +306,6 @@ main() {
         notes_raw=$(unquote "$(value_of notes)")
     fi
 
-    check_core "$core_min_version"
-
     if [ -n "$prefix" ]; then
         asset_url=$(unquote "$(value_of "$prefix.assets.$PLATFORM.url")")
         asset_sha=$(unquote "$(value_of "$prefix.assets.$PLATFORM.sha256")")
@@ -314,10 +314,11 @@ main() {
         asset_sha=$(unquote "$(value_of "assets.$PLATFORM.sha256")")
     fi
     [ -n "$asset_url" ] ||
-        die "manifest 没有 $PLATFORM 的资产；当前发行版只支持 $PLATFORM"
+        die "版本 $version 没有 $PLATFORM 的安装文件"
     is_sha256 "$asset_sha" ||
         die "manifest 里 $PLATFORM 的 sha256 不是 64 位十六进制，拒绝下载"
 
+    check_core "$core_min_version"
     OLD_STATE=""
     [ -f "$STATE_DIR/product-announcements.json" ] && OLD_STATE="$STATE_DIR/product-announcements.json"
     seen=$(extract_seen "${OLD_STATE:-/dev/null}")

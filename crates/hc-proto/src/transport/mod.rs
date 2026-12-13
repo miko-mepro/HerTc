@@ -14,6 +14,7 @@ use crate::endpoint::{Endpoint, Remote};
 use std::collections::VecDeque;
 use std::ffi::OsStr;
 use std::io;
+#[cfg(unix)]
 use std::path::Path;
 use std::pin::Pin;
 use std::process::ExitStatus;
@@ -58,6 +59,7 @@ pub struct Connection {
 }
 
 enum Backend {
+    #[cfg(unix)]
     Local,
     Ssh(Box<Ssh>),
 }
@@ -65,6 +67,7 @@ enum Backend {
 impl std::fmt::Debug for Connection {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let backend = match self.backend {
+            #[cfg(unix)]
             Backend::Local => "local",
             Backend::Ssh(_) => "ssh",
         };
@@ -154,7 +157,15 @@ pub async fn connect(
     ssh_program: Option<&OsStr>,
 ) -> Result<Connection, Error> {
     match endpoint {
+        #[cfg(unix)]
         Endpoint::Local(local) => unix(&local.socket).await,
+        #[cfg(windows)]
+        Endpoint::Local(local) => {
+            // hc resolves the local named pipe and handles its handshake.
+            let mut cmd = Command::new("hc.exe");
+            cmd.args(["connect", "--session", &local.session]);
+            pipe(cmd, "hc.exe".into(), local.session.clone()).await
+        }
         Endpoint::Remote(remote) => ssh(remote, ssh_program.unwrap_or(OsStr::new("ssh"))).await,
     }
 }
@@ -185,12 +196,20 @@ async fn ssh(remote: &Remote, program: &OsStr) -> Result<Connection, Error> {
     let mut cmd = Command::new(program);
     cmd.args(remote.argv(control.as_deref()))
         .env_remove("SSH_ASKPASS")
-        .env("SSH_ASKPASS_REQUIRE", "never")
-        .stdin(std::process::Stdio::piped())
+        .env("SSH_ASKPASS_REQUIRE", "never");
+    pipe(
+        cmd,
+        program.to_string_lossy().into_owned(),
+        remote.target.clone(),
+    )
+    .await
+}
+
+async fn pipe(mut cmd: Command, display: String, target: String) -> Result<Connection, Error> {
+    cmd.stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
-    let display = program.to_string_lossy().into_owned();
     let mut child = cmd.spawn().map_err(|source| Error::Spawn {
         program: display,
         source,
@@ -213,7 +232,7 @@ async fn ssh(remote: &Remote, program: &OsStr) -> Result<Connection, Error> {
         })
     };
     let ssh = Ssh {
-        target: remote.target.clone(),
+        target,
         child: Some(child),
         stderr_task: Some(stderr_task),
         tail,
@@ -241,6 +260,7 @@ impl Connection {
             backend,
         } = self;
         let guard = match backend {
+            #[cfg(unix)]
             Backend::Local => Guard { ssh: None },
             Backend::Ssh(ssh) => Guard { ssh: Some(*ssh) },
         };
@@ -269,6 +289,7 @@ impl Connection {
         let Connection { write, backend, .. } = self;
         drop(write);
         match backend {
+            #[cfg(unix)]
             Backend::Local => Ok(Closed::default()),
             Backend::Ssh(ssh) => ssh.finish().await,
         }

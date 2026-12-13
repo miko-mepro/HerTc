@@ -1,91 +1,35 @@
 name: Release
-
 on:
   push:
-    tags:
-      - "v*"
-
+    tags: ['v*']
 permissions:
   contents: read
-
-env:
-  TARGET: x86_64-unknown-linux-musl
-  ASSET: hertc-linux-x86_64
-
 jobs:
   validate:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
-          submodules: recursive
-      - name: 校验 tag、根 Cargo.toml 版本与 manifest 一致
-        run: python3 scripts/release-manifest.py check --tag "$GITHUB_REF_NAME"
-
-  build:
-    needs: validate
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          submodules: recursive
-      - name: 安装 musl 目标
-        run: ./scripts/toolchain.sh rustup target add "$TARGET"
-      - name: 构建静态二进制
-        # 重写编译期路径，产物里不带 runner 的绝对路径（最后一条前缀优先）。
+          fetch-depth: 0
+          persist-credentials: false
+      - name: 核对发布分支、版本及五个平台的安装文件
         run: |
-          export RUSTFLAGS="--remap-path-prefix=$HOME=/home/user --remap-path-prefix=$GITHUB_WORKSPACE=/repo/hertc"
-          ./scripts/toolchain.sh cargo build --release --locked --target "$TARGET" -p hertc
-      - name: 确认产物是静态链接且版本与 tag 一致
-        run: |
-          bin="${XDG_CACHE_HOME:-$HOME/.cache}/hertc-target/$TARGET/release/hertc"
-          file "$bin"
-          file "$bin" | grep -Eq 'statically linked|static-pie linked'
-          "$bin" --version | grep -Fx "hertc ${GITHUB_REF_NAME#v}"
-          cp "$bin" "$ASSET"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: hertc-linux-x86_64
-          path: hertc-linux-x86_64
-          if-no-files-found: error
-
+          git merge-base --is-ancestor HEAD origin/public
+          python3 scripts/release-manifest.py check --tag "$GITHUB_REF_NAME" --distribution distribution
+          test -f distribution/install.sh
+          test -f distribution/install.ps1
   release:
-    needs: build
+    needs: validate
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.repository.default_branch }}
-      - uses: actions/download-artifact@v4
-        with:
-          name: hertc-linux-x86_64
-      - name: 生成 manifest（资产 url 与 sha256）
+      - name: 仅发布源码与安装链接
         env:
-          HERDC_RELEASES_URL: https://github.com/${{ github.repository }}/releases
-        run: python3 scripts/release-manifest.py update --asset "linux-x86_64=$PWD/$ASSET"
-      - name: 创建 Release 前复核 manifest
-        run: python3 scripts/release-manifest.py check --tag "$GITHUB_REF_NAME"
-      - name: 生成 Release 正文
-        run: python3 scripts/release-manifest.py notes > RELEASE_NOTES.md
-      - name: 创建 GitHub Release 并上传资产
-        uses: softprops/action-gh-release@v2
-        with:
-          files: hertc-linux-x86_64
-          body_path: RELEASE_NOTES.md
-      - name: 提交 manifest 与用掉的公告
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          set -eu
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add distribution/latest.json
-          if [ -f distribution/product-announcement.json ]; then
-            git add distribution/product-announcement.json
-          fi
-          if git diff --cached --quiet; then
-            echo "manifest 无变化"
-            exit 0
-          fi
-          git commit -m "release: v${GITHUB_REF_NAME#v} 的 manifest 与公告"
-          git push origin "HEAD:${{ github.event.repository.default_branch }}"
+          base="https://raw.githubusercontent.com/$GH_REPO/$GITHUB_REF_NAME/distribution"
+          printf '## 安装\n\n[Linux / macOS](%s/install.sh) · [Windows x64](%s/install.ps1) · [使用说明](https://github.com/%s/blob/%s/README.md#安装)\n' \
+            "$base" "$base" "$GH_REPO" "$GITHUB_REF_NAME" > "$RUNNER_TEMP/install.md"
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/install.md"

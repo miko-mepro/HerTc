@@ -6,7 +6,10 @@ use std::ffi::OsStr;
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
+#[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
+#[cfg(windows)]
+use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use hc_proto::endpoint;
@@ -38,7 +41,10 @@ impl ProfileId {
 
     fn generate() -> io::Result<Self> {
         let mut bytes = [0; 16];
+        #[cfg(unix)]
         File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+        #[cfg(windows)]
+        getrandom::fill(&mut bytes).map_err(|e| io::Error::other(e.to_string()))?;
         Ok(Self(format!("{:032x}", u128::from_be_bytes(bytes))))
     }
 }
@@ -233,6 +239,17 @@ fn label_for(target: &str, session: &str) -> String {
     }
 }
 
+fn private_file() -> OpenOptions {
+    let mut options = OpenOptions::new();
+    #[cfg(unix)]
+    options
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    #[cfg(windows)]
+    options.custom_flags(0x00200000); // FILE_FLAG_OPEN_REPARSE_POINT
+    options
+}
+
 fn catalog_dir() -> PathBuf {
     prefs::state_dir().join("client")
 }
@@ -246,11 +263,7 @@ fn selection_path(dir: &Path) -> PathBuf {
 }
 
 fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Option<T>, String> {
-    let file = match OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
-    {
+    let file = match private_file().read(true).open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => {
@@ -287,12 +300,10 @@ fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Option<T>, S
 fn lock_catalog(dir: &Path) -> Result<File, String> {
     let lock = (|| -> io::Result<File> {
         fs::create_dir_all(dir)?;
-        let file = OpenOptions::new()
+        let file = private_file()
             .write(true)
             .create(true)
             .truncate(false)
-            .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
             .open(dir.join("endpoints.lock"))?;
         if !file.metadata()?.is_file() {
             return Err(io::Error::other("endpoint 登记锁须为普通文件"));
@@ -318,11 +329,7 @@ fn write_json(path: &Path, value: &impl Serialize) -> Result<(), String> {
             Ok(_) => return Err(io::Error::other("endpoint 状态文件须为普通文件")),
             Err(error) => return Err(error),
         }
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&temp)?;
+        let mut file = private_file().write(true).create_new(true).open(&temp)?;
         let replace = file.write_all(&data).and_then(|()| file.sync_all());
         drop(file);
         if let Err(error) = replace.and_then(|()| fs::rename(&temp, path)) {
