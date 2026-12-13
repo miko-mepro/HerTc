@@ -24,12 +24,13 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: 仅发布源码与安装链接
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: 发布本版更新公告
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          base="https://raw.githubusercontent.com/$GH_REPO/$GITHUB_REF_NAME/distribution"
-          printf '## 安装\n\n[Linux / macOS](%s/install.sh) · [Windows x64](%s/install.ps1) · [使用说明](https://github.com/%s/blob/%s/README.md#安装)\n' \
-            "$base" "$base" "$GH_REPO" "$GITHUB_REF_NAME" > "$RUNNER_TEMP/install.md"
-          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/install.md"
+          python3 scripts/release-manifest.py notes > "$RUNNER_TEMP/notes.md"
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md"

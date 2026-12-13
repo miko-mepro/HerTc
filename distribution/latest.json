@@ -2,7 +2,7 @@
   "version": "0.1.1",
   "core_min_version": "0.1.23",
   "core_protocol": 1,
-  "notes": "hertc 0.1.1 支持 Linux 和 macOS 的 x86_64、ARM64，以及 Windows x64。安装器从仓库下载对应平台的程序并校验 SHA-256。",
+  "notes": "本次更新新增了四个平台的原生版本。\n\n- **macOS** 支持 Apple 芯片和 Intel 处理器。\n- **Windows** 支持 x64，提供 PowerShell 安装脚本。\n- **Linux** 在原有 x86_64 版本的基础上新增 ARM64 版本。\n\n安装和升级时，脚本会自动识别系统和处理器架构，并在替换程序前校验 SHA-256。",
   "announcement": null,
   "assets": {
     "linux-aarch64": {
@@ -29,7 +29,7 @@
   "releases": {
     "0.1.1": {
       "version": "0.1.1",
-      "notes": "hertc 0.1.1 支持 Linux 和 macOS 的 x86_64、ARM64，以及 Windows x64。安装器从仓库下载对应平台的程序并校验 SHA-256。",
+      "notes": "本次更新新增了四个平台的原生版本。\n\n- **macOS** 支持 Apple 芯片和 Intel 处理器。\n- **Windows** 支持 x64，提供 PowerShell 安装脚本。\n- **Linux** 在原有 x86_64 版本的基础上新增 ARM64 版本。\n\n安装和升级时，脚本会自动识别系统和处理器架构，并在替换程序前校验 SHA-256。",
       "assets": {
         "linux-x86_64": {
           "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/8ce4bc5eba41d246f9325ad3273b92352f00a901/distribution/hertc-linux-x86_64",
