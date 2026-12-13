@@ -1,15 +1,20 @@
 //! 每个 pane 一个 VT 实例：字节进，帧出。
 
+use std::time::Instant;
+
 use hc_vt::kitty::{ImageData, KittyError, Placement};
 use hc_vt::{Colors, Error, Frame, KeyInput, MouseInput, ScreenTextRow, Vt, VtKeyEvent};
 
 use crate::host::HostTheme;
+use crate::render::sync_output::SyncOutput;
 
 /// 一个 pane 的 kitty placement 快照。
 ///
 /// `generation` 是 VT 图像存储的全局戳；`placements` 是上次读取时的 owned 副本。
 struct KittySnapshot {
     generation: u64,
+    revision: u64,
+    offset: usize,
     placements: Vec<Placement>,
 }
 
@@ -33,6 +38,8 @@ pub struct PaneVt {
     kitty: Option<KittySnapshot>,
     /// 用内置颜色与宿主答复组成的默认色。程序改色只存在于 `vt` 的当前颜色中。
     initial: Result<Colors, Error>,
+    /// 跨 chunk 的同步输出：结束标记之前不放行，VT 里只有完整帧。
+    sync: SyncOutput,
 }
 
 impl PaneVt {
@@ -48,6 +55,7 @@ impl PaneVt {
             rows,
             kitty: None,
             initial,
+            sync: SyncOutput::default(),
         }
     }
 
@@ -90,31 +98,37 @@ impl PaneVt {
         &mut self.vt
     }
 
-    /// 按 VT 的存储 generation 刷新 placement 快照。
-    ///
-    /// generation 为 0 或与上次相同就不迭代 placement；读取失败时保留旧快照。
-    /// 返回失败原因，调用方写状态行。
+    /// 输出和滚动都能改变 placement 的 viewport 坐标，图像存储可能保持不变。
     pub fn refresh_kitty(&mut self) -> Result<(), String> {
         let generation = self
             .vt
             .placement_generation()
             .map_err(|error| format!("读取 kitty placement generation 失败：{error}"))?;
-        if generation == 0 {
+        if generation == 0 && self.kitty.is_none() {
             return Ok(());
         }
-        if self
-            .kitty
-            .as_ref()
-            .is_some_and(|snapshot| snapshot.generation == generation)
-        {
+        let revision = self.vt.content_revision();
+        let offset = self.offset_from_bottom();
+        if self.kitty.as_ref().is_some_and(|snapshot| {
+            snapshot.generation == generation && snapshot.revision == revision && snapshot.offset == offset
+        }) {
             return Ok(());
         }
-        let snapshot = self
+        let mut snapshot = self
             .vt
             .placements()
             .map_err(|error| format!("读取 kitty placement 失败：{error}"))?;
+        // VT 已按当前 viewport 定位。换算为贴底坐标，graphics 再计入本帧偏移。
+        let scroll = i32::try_from(offset).unwrap_or(i32::MAX);
+        for placement in &mut snapshot.placements {
+            if let Some((_, y)) = &mut placement.viewport_pos {
+                *y = y.saturating_sub(scroll);
+            }
+        }
         self.kitty = Some(KittySnapshot {
             generation: snapshot.generation,
+            revision,
+            offset,
             placements: snapshot.placements,
         });
         Ok(())
@@ -147,10 +161,30 @@ impl PaneVt {
 
     /// 送入任意切分的字节流；不完整的转义序列留在解析器内部。
     ///
-    /// 视图停在历史里时不动：底座的视口是绝对行，新输出只会让
-    /// `offset_from_bottom` 变大；贴底时继续跟随尾部。
+    /// 程序用 `CSI ?2026h` … `CSI ?2026l` 包住的帧在结束标记之前不放行，
+    /// 所以 `vt` 只见过完整的帧。视图停在历史里时不动：底座的视口是绝对行，
+    /// 新输出只会让 `offset_from_bottom` 变大；贴底时继续跟随尾部。
     pub fn feed(&mut self, bytes: &[u8]) {
-        self.vt.feed(bytes);
+        let ready = self.sync.push(bytes, Instant::now());
+        if !ready.is_empty() {
+            self.vt.feed(&ready);
+        }
+    }
+
+    /// 压住的同步块最早何时到点；没有压帧时为 `None`。
+    pub fn sync_wake(&self) -> Option<Instant> {
+        self.sync.wake()
+    }
+
+    /// 到点释放压住的字节；返回是否真的有字节喂进 VT。
+    pub fn release_sync(&mut self, now: Instant) -> bool {
+        match self.sync.release(now) {
+            Some(bytes) if !bytes.is_empty() => {
+                self.vt.feed(&bytes);
+                true
+            }
+            _ => false,
+        }
     }
 
     /// 改变网格大小后，按新的历史范围恢复离底部的行数。

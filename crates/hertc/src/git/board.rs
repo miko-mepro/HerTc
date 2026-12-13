@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use hc_proto::machine::MachineView;
 
-use super::probe::RepoFacts;
+use super::probe::{ProbeError, RepoFacts};
 use crate::workspace::model::Space;
 
 /// pane 输出的尾沿去抖时间。
@@ -84,6 +84,8 @@ pub struct GitBoard {
     visible: BTreeSet<String>,
     checkouts: BTreeMap<PanePlace, Checkout>,
     facts: BTreeMap<Checkout, RepoFacts>,
+    /// 探针已确认不在仓库内的位置；其余失败不在此列，名字保持上一值。
+    no_repo: BTreeSet<PanePlace>,
     failures: BTreeSet<String>,
     queue: BTreeMap<PanePlace, Pending>,
     requested: BTreeSet<PanePlace>,
@@ -117,6 +119,10 @@ impl GitBoard {
             return false;
         }
         self.checkouts.retain(|place, _| {
+            self.requested.contains(place) || self.places.values().any(|value| value == place)
+                || self.worktree_places.values().any(|value| value == place)
+        });
+        self.no_repo.retain(|place| {
             self.requested.contains(place) || self.places.values().any(|value| value == place)
                 || self.worktree_places.values().any(|value| value == place)
         });
@@ -237,7 +243,7 @@ impl GitBoard {
     pub fn finish(
         &mut self,
         request: &ProbeRequest,
-        result: Result<RepoFacts, String>,
+        result: Result<RepoFacts, ProbeError>,
     ) -> Option<Finished> {
         if self
             .inflight
@@ -260,8 +266,13 @@ impl GitBoard {
                     covered = known.as_ref() == Some(&checkout);
                     self.checkouts.insert(place.clone(), checkout.clone());
                     self.facts.insert(checkout, facts);
+                    self.no_repo.remove(place);
                 }
-                Err(reason) => {
+                Err(error) => {
+                    if error.missing_repository() {
+                        self.no_repo.insert(place.clone());
+                    }
+                    let reason = error.to_string();
                     self.checkouts.remove(place);
                     if self.failures.insert(reason.clone()) {
                         failure = Some(reason);
@@ -293,6 +304,11 @@ impl GitBoard {
         self.facts_at(self.places.get(pane)?)
     }
 
+    /// pane 当前所在位置是否已由探针确认不在仓库内。
+    pub fn no_repo(&self, pane: &str) -> bool {
+        self.places.get(pane).is_some_and(|place| self.no_repo.contains(place))
+    }
+
     pub fn facts_at(&self, place: &PanePlace) -> Option<&RepoFacts> {
         self.facts.get(self.checkouts.get(place)?)
     }
@@ -306,6 +322,28 @@ impl GitBoard {
             return None;
         }
         self.facts.get(first)
+    }
+
+    /// 所有 pane 指向同一个 checkout 时，路径和 machine 一起取自该 checkout。
+    pub fn space_place(&self, space: &Space) -> Option<PanePlace> {
+        let facts = self.space_facts(space)?;
+        let (pane, _) = space.first_pane()?;
+        Some(PanePlace {
+            cwd: facts.repo_root.clone(),
+            machine: self.places.get(pane)?.machine.clone(),
+        })
+    }
+
+    /// 只修正已经确认不在仓库内的旧 cwd。
+    pub fn space_root(&self, space: &Space) -> Option<String> {
+        let identity = self.worktree_places.get(&space.id)?;
+        if space.worktree.is_some() || space.cwd.as_ref() != Some(&identity.cwd)
+            || !self.no_repo.contains(identity)
+        {
+            return None;
+        }
+        let place = self.space_place(space)?;
+        (place.machine == identity.machine && place.cwd != identity.cwd).then_some(place.cwd)
     }
 
     pub fn space_facts(&self, space: &Space) -> Option<&RepoFacts> {
@@ -324,6 +362,7 @@ impl GitBoard {
             .retain(|pane| self.places.get(pane).is_none_or(|place| !matches(place)));
         self.worktree_places.retain(|_, place| !matches(place));
         self.checkouts.retain(|place, _| !matches(place));
+        self.no_repo.retain(|place| !matches(place));
         self.queue.retain(|place, _| !matches(place));
         if self
             .inflight
@@ -365,6 +404,7 @@ impl GitBoard {
     fn forget_unused(&mut self, place: &PanePlace) {
         if !self.is_used(place) {
             self.checkouts.remove(place);
+            self.no_repo.remove(place);
             self.queue.remove(place);
             if let Some(inflight) = &mut self.inflight {
                 inflight.covered.remove(place);

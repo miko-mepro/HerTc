@@ -5,6 +5,8 @@
 pub enum Target {
     /// space 行。
     Space,
+    /// Git space 的子项与折叠状态，未分组时 collapsed 为空。
+    GitSpace { linked: bool, close_group: bool, collapsed: Option<bool> },
     /// tab bar 上的一个 tab。
     Tab,
     /// pane 内容区或边框。
@@ -25,6 +27,11 @@ pub enum Item {
     RenameSpace,
     /// 关闭 space。
     CloseSpace,
+    CloseGroup,
+    NewWorktree,
+    OpenWorktree,
+    RemoveWorktree,
+    ToggleGroup,
     /// 新建 tab。
     NewTab,
     /// 重命名 tab。
@@ -56,6 +63,22 @@ pub fn items(target: Target) -> Vec<(&'static str, Item)> {
             ("Rename", Item::RenameSpace),
             ("Close", Item::CloseSpace),
         ],
+        Target::GitSpace { linked, close_group, collapsed } => {
+            let mut rows = items(Target::Space);
+            if linked {
+                rows.push(("Delete worktree checkout...", Item::RemoveWorktree));
+            } else {
+                if close_group {
+                    rows[1] = ("Close group", Item::CloseGroup);
+                }
+                rows.push(("New worktree", Item::NewWorktree));
+                rows.push(("Open worktree...", Item::OpenWorktree));
+                if let Some(collapsed) = collapsed {
+                    rows.push((if collapsed { "Expand" } else { "Collapse" }, Item::ToggleGroup));
+                }
+            }
+            rows
+        }
         Target::Tab => vec![
             ("New tab", Item::NewTab),
             ("Rename", Item::RenameTab),

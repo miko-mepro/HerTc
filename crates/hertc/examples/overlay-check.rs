@@ -1157,8 +1157,22 @@ fn main() {
     let space = context_menu::items(context_menu::Target::Space);
     check(
         &mut failures,
-        "4.2 space 目标条目顺序",
-        space
+        "4.2 space 与 worktree group 目标条目顺序",
+        context_menu::items(context_menu::Target::GitSpace {
+            linked: false, close_group: true, collapsed: Some(false),
+        }) == vec![
+            ("Rename", context_menu::Item::RenameSpace),
+            ("Close group", context_menu::Item::CloseGroup),
+            ("New worktree", context_menu::Item::NewWorktree),
+            ("Open worktree...", context_menu::Item::OpenWorktree),
+            ("Collapse", context_menu::Item::ToggleGroup),
+        ] && context_menu::items(context_menu::Target::GitSpace {
+            linked: true, close_group: false, collapsed: None,
+        }) == vec![
+            ("Rename", context_menu::Item::RenameSpace),
+            ("Close", context_menu::Item::CloseSpace),
+            ("Delete worktree checkout...", context_menu::Item::RemoveWorktree),
+        ] && space
             == vec![
                 ("Rename", context_menu::Item::RenameSpace),
                 ("Close", context_menu::Item::CloseSpace),

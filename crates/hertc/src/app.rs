@@ -14,9 +14,12 @@ use crate::integration::config::{self, InstallError};
 use crate::integration::targets::{self, Availability, Environment, StatusInput, TargetPaths};
 use crate::integration::{Status, Target};
 use crate::overlay::integration::Row;
-use crate::workspace::adopt::{is_app_space_id, is_app_tab_id};
+use crate::workspace::adopt::{
+    self, is_app_space_id, is_app_tab_id, new_app_space_id, new_app_tab_id,
+};
 use crate::workspace::close::{self, CloseError, CloseRequest};
 use crate::workspace::model::{Adoption, Dir, Nav, PaneEntry, Rect, Workspace};
+use crate::workspace::naming;
 use crate::workspace::ops::{DropTarget, OpError, Target as StructureTarget};
 use crate::workspace::state::{self, State};
 use crate::workspace::worktree;
@@ -132,9 +135,17 @@ impl<'a> App<'a> {
             .await
             .map_err(|error| Error::Document(document::Error::Call(error)))?;
         let state = if empty {
-            let created = start(&terminals, None, None).await?;
+            // 首个 space/tab 也用 app 兼容 id 与标签，app 启动后能接住同一个终端。
+            let space = new_app_space_id();
+            let tab = new_app_tab_id();
+            let created = start(&terminals, None, None, app_labels(&space, &tab, None)).await?;
             let terminal = created.address.clone();
-            let mut state = State::load(&docs, &terminal).await.map_err(Error::State)?;
+            let mut state = State::load_with(
+                &docs,
+                &Workspace::with_terminal_in(&terminal, &space, &tab),
+            )
+            .await
+            .map_err(Error::State)?;
             // 首个 space 的 cwd 与名字都取自终端的真实起始目录。
             let label = derive_space_label(&terminals, Some(created.cwd.as_str())).await;
             if let Some(space) = state.workspace_mut().spaces.first_mut() {
@@ -263,6 +274,12 @@ impl<'a> App<'a> {
             return Err(Error::Workspace(OpError::TargetChanged(target.id().to_string())));
         };
         let overlay = params.line.is_some();
+        let mut params = params;
+        if !overlay {
+            // 普通 split 继承父 space/tab 的归属；临时命令 pane 不带这类标签。
+            insert_app_labels(&mut params.labels, space, tab, params.on.as_deref());
+        }
+        let shared = !params.labels.is_empty();
         let terminal = self.terminals.run(params).await.map_err(Error::Terminal)?.terminal.address;
         match self
             .state
@@ -279,11 +296,17 @@ impl<'a> App<'a> {
                 self.select_tab(tab)?;
                 Ok(pane)
             }
-            Err(source) => match self.terminals.kill(&terminal).await {
-                Ok(_) => Err(Error::State(source)),
-                Err(error) if error.is_not_found() => Err(Error::State(source)),
-                Err(cleanup) => Err(Error::SplitCleanup { source, terminal, cleanup }),
-            },
+            Err(source) => {
+                // app 已按标签接住这个终端时不再结束它，否则会把已采纳的对象删掉。
+                if shared && self.app_contains_terminal(&terminal).await {
+                    return Err(Error::State(source));
+                }
+                match self.terminals.kill(&terminal).await {
+                    Ok(_) => Err(Error::State(source)),
+                    Err(error) if error.is_not_found() => Err(Error::State(source)),
+                    Err(cleanup) => Err(Error::SplitCleanup { source, terminal, cleanup }),
+                }
+            }
         }
     }
 
@@ -315,13 +338,40 @@ impl<'a> App<'a> {
             .workspace()
             .space(space)
             .and_then(|space| space.cwd.clone());
-        let terminal = start(&self.terminals, cwd.as_deref(), None)
+        // 新 tab 沿用父 space 的 id，只生成 app 兼容的 tab id；旧本地 space 没有
+        // app 归属，保持原有本地 tab id 并且不带标签。
+        let app_tab = is_app_space_id(space).then(new_app_tab_id);
+        let mut labels = BTreeMap::new();
+        if let Some(tab_id) = app_tab.as_deref() {
+            insert_app_labels(&mut labels, space, tab_id, None);
+        }
+        let shared = !labels.is_empty();
+        let terminal = start(&self.terminals, cwd.as_deref(), None, labels)
             .await?
             .address;
         match self
             .state
             .mutate_targets(&self.docs, &self.terminals, std::slice::from_ref(target), |workspace| {
-                workspace.new_tab_named(space, label, &terminal)
+                let (tab, pane) = workspace.new_tab_named_with_id(
+                    space,
+                    label,
+                    &terminal,
+                    app_tab.as_deref(),
+                )?;
+                // 用户在这次创建里给的名字要记进 adoptions，否则 app 采纳后
+                // 把未命名的 app tab 按序号重命名会盖掉它。
+                if let Some(tab_id) = app_tab.as_deref()
+                    && let Some(name) = label.map(str::trim).filter(|name| !name.is_empty())
+                {
+                    workspace.adoptions.insert(
+                        tab_id.to_string(),
+                        Adoption {
+                            name: name.to_string(),
+                            custom_label: true,
+                        },
+                    );
+                }
+                Ok((tab, pane))
             })
             .await
         {
@@ -330,6 +380,9 @@ impl<'a> App<'a> {
                 Ok(tab)
             }
             Err(error) => {
+                if shared && self.app_contains_terminal(&terminal).await {
+                    return Err(Error::State(error));
+                }
                 let _ = self.terminals.kill(&terminal).await;
                 Err(Error::State(error))
             }
@@ -474,11 +527,18 @@ impl<'a> App<'a> {
     }
 
     /// 按拖动时捕获的目标移动 space。
-    pub async fn move_space_to(&mut self, space: &str, drop: &DropTarget) -> Result<(), Error> {
-        let target = StructureTarget::Space(space.to_string());
+    pub async fn move_spaces_to(&mut self, mut spaces: Vec<String>, drop: &DropTarget) -> Result<(), Error> {
+        // 在同一锚点之后逐项插入时反向处理，保持组内次序。整组只提交一次。
+        if matches!(drop, DropTarget::After(_) | DropTarget::Start) {
+            spaces.reverse();
+        }
+        let targets: Vec<_> = spaces.iter().cloned().map(StructureTarget::Space).collect();
         self.state
-            .mutate_targets(&self.docs, &self.terminals, &[target], |workspace| {
-                workspace.move_space_to(space, drop)
+            .mutate_targets(&self.docs, &self.terminals, &targets, |workspace| {
+                for space in &spaces {
+                    workspace.move_space_to(space, drop)?;
+                }
+                Ok(())
             })
             .await
             .map(|_| ())
@@ -542,7 +602,7 @@ impl<'a> App<'a> {
                         space.clone(),
                         Adoption {
                             name: name.to_string(),
-                            custom_label: false,
+                            custom_label: true,
                         },
                     );
                 }
@@ -689,6 +749,35 @@ impl<'a> App<'a> {
         refreshed.settle().await?;
         *self = refreshed;
         Ok(())
+    }
+
+    /// Git 查询完成后修正采纳的 folder 和旧文档的 cwd，同时更新自动名称。
+    pub async fn apply_space_labels(
+        &mut self,
+        labels: &BTreeMap<String, String>,
+        git: &crate::git::board::GitBoard,
+    ) -> Result<bool, Error> {
+        let roots: Vec<_> = self.workspace().spaces.iter()
+            .filter_map(|space| git.space_root(space).map(|root| (space.clone(), root)))
+            .collect();
+        if labels.is_empty() && roots.is_empty() {
+            return Ok(false);
+        }
+        self.state
+            .mutate_if_changed(&self.docs, |workspace| {
+                let mut changed = false;
+                for (before, root) in &roots {
+                    if let Some(space) = workspace.space_mut(&before.id)
+                        && space == before
+                    {
+                        space.cwd = Some(root.clone());
+                        changed = true;
+                    }
+                }
+                Ok(workspace.apply_space_labels(labels) || changed)
+            })
+            .await
+            .map_err(Error::State)
     }
 
     /// 用 app 结构收敛；返回结构是否变化。当前 space/tab 消失时切到第一个可用项。
@@ -1161,18 +1250,19 @@ impl<'a> App<'a> {
                 self.workspace().space(source).and_then(|space| space.cwd.clone())
             }
         };
+        let custom = label.is_some_and(|label| !label.trim().is_empty());
         let label = match label {
             Some(label) if !label.trim().is_empty() => label.trim().to_string(),
             _ => self.derive_space_label(cwd.as_deref()).await,
         };
-        self.spawn_space(cwd.as_deref(), &label, None)
+        self.spawn_space(cwd.as_deref(), &label, None, custom)
             .await
             .map(|_| ())
     }
 
-    /// 以给定 cwd 与名字新建 space 并切换过去。
+    /// 以给定 cwd 与名字新建 space 并切换过去；名字视为用户命名。
     pub async fn new_space_at(&mut self, cwd: Option<&str>, label: &str) -> Result<(), Error> {
-        self.spawn_space(cwd, label, None).await.map(|_| ())
+        self.spawn_space(cwd, label, None, true).await.map(|_| ())
     }
 
     /// 新建 space 会用的名字：与 `new_space_named(None)` 同源。
@@ -1213,14 +1303,28 @@ impl<'a> App<'a> {
             return self.select_space(&space);
         }
 
-        let terminal = start(terminals, Some(&checkout.checkout_path), checkout.machine.as_deref()).await?;
+        let terminal = start(
+            terminals,
+            Some(&checkout.checkout_path),
+            checkout.machine.as_deref(),
+            BTreeMap::new(),
+        )
+        .await?;
         let address = &terminal.address;
         let outcome = self.state.mutate_checked(&self.docs, async |workspace| {
             if let Some(space) = worktree::bind_checkout(workspace, terminals, checkout).await? {
                 return Ok((space, false));
             }
             let (space, _, _) = workspace.new_space(label, address, Some(&terminal.cwd));
-            workspace.space_mut(&space).expect("已创建 space").worktree = Some(checkout.clone());
+            workspace
+                .space_mut(&space)
+                .expect("已创建 space")
+                .worktree = Some(checkout.clone());
+            // checkout 的名字由 worktree 流程选定，不随项目名改写。
+            workspace
+                .space_mut(&space)
+                .expect("已创建 space")
+                .custom_label = true;
             Ok((space, true))
         }).await;
         match outcome {
@@ -1240,31 +1344,85 @@ impl<'a> App<'a> {
         cwd: Option<&str>,
         label: &str,
         on: Option<&str>,
+        custom: bool,
     ) -> Result<String, Error> {
-        let terminal = start(&self.terminals, cwd, on).await?;
-        self.insert_space(label, &terminal.address, &terminal.cwd).await
+        // 普通新建 space 总是新的一对 app 兼容 id；跨机器运行的终端不带标签，
+        // 此时沿用本地 id，避免把本地 app 的 space/tab id 发给另一台机器。
+        let space = new_app_space_id();
+        let tab = new_app_tab_id();
+        let mut labels = BTreeMap::new();
+        insert_app_labels(&mut labels, &space, &tab, on);
+        let shared = !labels.is_empty();
+        let ids = shared.then_some((space, tab));
+        let terminal = start(&self.terminals, cwd, on, labels).await?;
+        self.insert_space(
+            label,
+            &terminal.address,
+            &terminal.cwd,
+            custom,
+            ids,
+            shared,
+        )
+        .await
     }
 
     /// 不在任何 space 的 cwd 里起一个 space：名字取自终端的起始目录。
     async fn spawn_default_space(&mut self) -> Result<(), Error> {
-        let terminal = start(&self.terminals, None, None).await?;
+        let space = new_app_space_id();
+        let tab = new_app_tab_id();
+        let labels = app_labels(&space, &tab, None);
+        let shared = !labels.is_empty();
+        let terminal = start(&self.terminals, None, None, labels).await?;
         let label = derive_space_label(&self.terminals, Some(terminal.cwd.as_str())).await;
-        self.insert_space(&label, &terminal.address, &terminal.cwd)
-            .await
-            .map(|_| ())
+        self.insert_space(
+            &label,
+            &terminal.address,
+            &terminal.cwd,
+            false,
+            Some((space, tab)),
+            shared,
+        )
+        .await
+        .map(|_| ())
     }
 
     /// 把终端写成一个新 space 并切过去；写入失败时终止该终端。
+    /// `ids` 是 app 兼容的 `(space, tab)`，没有共享标签时为 `None`（用本地 id）；
+    /// `shared` 表示终端带了共享标签，这时若 app 已接住终端就不在清理时结束它。
     async fn insert_space(
         &mut self,
         label: &str,
         address: &str,
         landed: &str,
+        custom: bool,
+        ids: Option<(String, String)>,
+        shared: bool,
     ) -> Result<String, Error> {
         let result = self
             .state
             .mutate(&self.docs, |workspace| {
-                Ok(workspace.new_space(label, address, Some(landed)))
+                let (space, tab, pane) = match ids.clone() {
+                    Some((space, tab)) => {
+                        workspace.new_space_with(label, address, Some(landed), space, tab)
+                    }
+                    None => workspace.new_space(label, address, Some(landed)),
+                };
+                workspace
+                    .space_mut(&space)
+                    .expect("刚创建的 space")
+                    .custom_label = custom;
+                // 普通新 space 的 id 已交给 app；用户给的名字先记进 adoptions，
+                // 防止 app 采纳后的自动名盖掉它。
+                if custom && is_app_space_id(&space) {
+                    workspace.adoptions.insert(
+                        space.clone(),
+                        Adoption {
+                            name: label.trim().to_string(),
+                            custom_label: true,
+                        },
+                    );
+                }
+                Ok((space, tab, pane))
             })
             .await;
         match result {
@@ -1274,6 +1432,9 @@ impl<'a> App<'a> {
                 Ok(space)
             }
             Err(error) => {
+                if shared && self.app_contains_terminal(address).await {
+                    return Err(Error::State(error));
+                }
                 let _ = self.terminals.kill(address).await;
                 Err(Error::State(error))
             }
@@ -1375,18 +1536,40 @@ impl<'a> App<'a> {
         }
         None
     }
+
+    /// 只读核对 `herdr-app` 文档是否已接住这个终端；读取或解析失败按未接住处理。
+    /// 只用于创建失败后的清理判断，不参与在线探测或创建分流。
+    async fn app_contains_terminal(&self, terminal: &str) -> bool {
+        let Ok(doc) = self.docs.read(state::APP_DOC).await else {
+            return false;
+        };
+        if doc.value.is_null() {
+            return false;
+        }
+        let inventory = adopt::Inventory::from_addresses([terminal]);
+        let structure = adopt::read(&doc.value, &inventory);
+        structure.spaces.iter().any(|space| {
+            space.tabs.iter().any(|tab| {
+                let mut panes = Vec::new();
+                tab.tree.panes(&mut panes);
+                panes.iter().any(|(_, address)| *address == terminal)
+            })
+        })
+    }
 }
 
 pub(crate) async fn start(
     terminals: &Terminals<'_>,
     cwd: Option<&str>,
     on: Option<&str>,
+    labels: BTreeMap<String, String>,
 ) -> Result<hc_proto::terminal::Terminal, Error> {
     let result = terminals
         .run(RunParams {
             rm: true,
             cwd: cwd.map(str::to_string),
             on: on.map(str::to_string),
+            labels,
             ..RunParams::default()
         })
         .await
@@ -1394,44 +1577,51 @@ pub(crate) async fn start(
     Ok(result.terminal)
 }
 
-/// 路径的末段名字；根目录保留为 `/`。
-fn last_segment(path: &str) -> String {
-    let trimmed = path.trim_end_matches('/');
-    match trimmed.rsplit('/').next() {
-        Some(name) if !name.is_empty() => name.to_string(),
-        _ => path.to_string(),
-    }
+/// core 终端标签：`herdr-app` 按它把终端归入同一个 space。
+const SPACE_LABEL: &str = "herdr.space";
+/// core 终端标签：`herdr-app` 按它把终端归入同一个 tab。
+const TAB_LABEL: &str = "herdr.tab";
+
+/// 普通新建用的共享标签：同一 core 上的本机终端，且 space/tab 都是 app 兼容 id 时
+/// 才带上；旧本地 id 与跨机器终端不冒充 app 归属。
+fn app_labels(space: &str, tab: &str, on: Option<&str>) -> BTreeMap<String, String> {
+    let mut labels = BTreeMap::new();
+    insert_app_labels(&mut labels, space, tab, on);
+    labels
 }
 
-/// 按 `cwd` 派生 space 名：仓库根目录的末段，取不到仓库事实时退回路径末段。
+fn insert_app_labels(
+    labels: &mut BTreeMap<String, String>,
+    space: &str,
+    tab: &str,
+    on: Option<&str>,
+) {
+    if on.is_some() || !is_app_space_id(space) || !is_app_tab_id(tab) {
+        return;
+    }
+    labels
+        .entry(SPACE_LABEL.to_string())
+        .or_insert_with(|| space.to_string());
+    labels
+        .entry(TAB_LABEL.to_string())
+        .or_insert_with(|| tab.to_string());
+}
+
+/// 按 `cwd` 派生 space 名：仓库根目录名，取不到仓库事实时退回目录名。
 async fn derive_space_label(terminals: &Terminals<'_>, cwd: Option<&str>) -> String {
     let Some(cwd) = cwd else {
         return fallback_space_label(None);
     };
     match probe::query(terminals, cwd, None).await {
-        Ok(facts) => last_segment(&facts.repo_root),
+        Ok(facts) => naming::project_label(Some(&facts.repo_root), Some(cwd)),
         _ => fallback_space_label(Some(cwd)),
     }
 }
 
 /// 没有仓库事实时的 space 名：无 cwd 或空路径为 `workspace`，home 目录为 `~`，
-/// 否则取路径末段。
+/// 否则取路径末段。规则同 herdr app 的 `fallback_label_from_cwd`。
 pub fn fallback_space_label(cwd: Option<&str>) -> String {
-    let Some(cwd) = cwd else {
-        return "workspace".to_string();
-    };
-    let trimmed = cwd.trim_end_matches('/');
-    if let Some(home) = std::env::var_os("HOME") {
-        let home = home.to_string_lossy();
-        let home = home.trim_end_matches('/');
-        if !home.is_empty() && trimmed == home {
-            return "~".to_string();
-        }
-    }
-    if trimmed.is_empty() {
-        return "workspace".to_string();
-    }
-    last_segment(trimmed)
+    naming::fallback_label(cwd)
 }
 
 // ---------------------------------------------------------------------------

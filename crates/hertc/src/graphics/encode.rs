@@ -6,8 +6,8 @@ use hc_vt::kitty::{ImageFormat, SourceRect};
 
 use crate::graphics::GraphicsOp;
 
-/// 单个数据块的上限；每块单独 base64。
-const CHUNK_BYTES: usize = 4096;
+/// Kitty 限制的是 base64 编码后的长度。非末块按完整三字节组切分，避免中间出现填充。
+const CHUNK_BYTES: usize = 4096 / 4 * 3;
 
 /// 把一帧的图形操作编码成字节串，保持输入顺序。
 pub fn encode(ops: &[GraphicsOp]) -> Vec<u8> {
@@ -119,12 +119,13 @@ fn encode_place(
     z_index: i32,
 ) {
     let (x, y) = at;
+    // x/y 指向原图，X/Y 是单元格内偏移。C=1 防止放置时移动光标并滚动整屏。
     let (pixel_x, pixel_y) = pixel_offset;
     out.extend_from_slice(format!("\x1b[{};{}H", y + 1, x + 1).as_bytes());
     out.extend_from_slice(
         format!(
             "\x1b_Ga=p,i={image_id},p={placement_id},c={columns},r={rows},\
-             x={pixel_x},y={pixel_y},X={},Y={},w={},h={},z={z_index},q=2;\x1b\\",
+             x={},y={},X={pixel_x},Y={pixel_y},w={},h={},z={z_index},C=1,q=2;\x1b\\",
             source.x, source.y, source.width, source.height
         )
         .as_bytes(),

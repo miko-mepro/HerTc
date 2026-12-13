@@ -223,7 +223,8 @@ impl Graphics {
         let provided = view.placements.is_some();
 
         let check_images = provided && (!state.applied || state.generation != view.generation);
-        if let Some(list) = view.placements.filter(|_| check_images) {
+        let moved = view.placements.is_some_and(|list| list != state.logical);
+        if let Some(list) = view.placements.filter(|_| moved) {
             state.logical = list.to_vec();
         }
 
@@ -254,7 +255,7 @@ impl Graphics {
 
         let same_geometry = state.geometry == Some(geometry);
         let same_occluders = state.occluders == occluders;
-        if !check_images && same_geometry && same_occluders {
+        if !check_images && !moved && same_geometry && same_occluders {
             self.panes.insert(pane, state);
             return;
         }

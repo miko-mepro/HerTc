@@ -560,15 +560,15 @@ fn main() {
             height: 100,
             bytes: data.clone(),
         };
-        let first = STANDARD.encode(&data[..4096]);
-        let second = STANDARD.encode(&data[4096..]);
+        let encoded = STANDARD.encode(&data);
+        let (first, second) = encoded.split_at(4096);
         let expected = format!(
             "\x1b_Ga=t,f=24,s=100,v=100,i=1000000,q=2,m=1;{first}\x1b\\\
              \x1b_Gm=0;{second}\x1b\\"
         );
         check(
             &mut failures,
-            "2.5 传输按 4096 字节分块且首块带完整控制参数",
+            "2.5 传输按 base64 编码后 4096 字节分块且首块带完整控制参数",
             encode(&[op]) == expected.into_bytes(),
         );
 
@@ -605,7 +605,7 @@ fn main() {
             z_index: -2,
         };
         let expected = "\x1b[5;11H\x1b_Ga=p,i=1000000,p=1,c=4,r=2,\
-                        x=3,y=5,X=6,Y=7,w=8,h=9,z=-2,q=2;\x1b\\";
+                        x=6,y=7,X=3,Y=5,w=8,h=9,z=-2,C=1,q=2;\x1b\\";
         check(
             &mut failures,
             "2.5 放置命令逐字节完整",

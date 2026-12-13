@@ -1,6 +1,7 @@
 //! 运行时视图：pane 到 VT 实例的映射、输出喂入、视图滚动与整屏绘制。
 
 use std::collections::BTreeMap;
+use std::time::Instant;
 
 use hc_vt::{Error, Link};
 use hc_vt::kitty::{ImageData, KittyError, Placement};
@@ -218,6 +219,23 @@ impl View {
             }
             None => false,
         }
+    }
+
+    /// 被同步输出压住的字节最早何时到点；全部没压帧时为 `None`。
+    ///
+    /// 事件循环把它并进等待上限，超时到了就调 [`Self::release_sync`]，
+    /// 不阻塞其它 pane 的输出与输入。
+    pub fn sync_wake(&self) -> Option<Instant> {
+        self.panes.values().filter_map(PaneVt::sync_wake).min()
+    }
+
+    /// 释放每个 pane 到点的同步块；任一 pane 有字节落地就返回 `true`。
+    pub fn release_sync(&mut self, now: Instant) -> bool {
+        let mut released = false;
+        for view in self.panes.values_mut() {
+            released |= view.release_sync(now);
+        }
+        released
     }
 
     /// 用 attach 首帧重建 VT，并沿用该 pane 的尺寸和宿主基准。

@@ -1,7 +1,9 @@
 //! 把一个 pane 的 VT 帧绘制到 ratatui 缓冲区。
 
+use std::num::NonZeroU16;
+
 use hc_vt::{Cell, CellColor, Colors, CursorShape, Frame, Rgb, Underline, Wide};
-use ratatui::buffer::Buffer;
+use ratatui::buffer::{Buffer, CellDiffOption};
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 
@@ -64,6 +66,11 @@ pub fn draw(
                 break;
             }
             if cell.wide == Wide::SpacerTail {
+                // 宽字符占用两列时 ratatui 会跳过尾格。用 diff_option 区分尾格和
+                // 普通空格，退格后即使尾格仍为空也要重画，清掉宿主延伸过来的光标底色。
+                if let Some(tail) = buffer.cell_mut((x, y)) {
+                    tail.set_diff_option(CellDiffOption::AlwaysUpdate);
+                }
                 continue;
             }
             let Some(target) = buffer.cell_mut((x, y)) else {
@@ -74,6 +81,11 @@ pub fn draw(
             } else {
                 &cell.text
             });
+            // VT 已确定列宽。显式标记双宽，避免 ratatui 对含 VS16 的字形
+            // 另发尾格空格；连续写到右下角时，多出的一列会让宿主滚屏。
+            if cell.wide == Wide::Wide {
+                target.set_diff_option(CellDiffOption::ForcedWidth(NonZeroU16::new(2).unwrap()));
+            }
             let mut style = style_of(cell, frame, initial);
             let mut selected = false;
             if let Some(overlay) = overlay {
@@ -150,10 +162,13 @@ fn cursor_style(theme: &Palette) -> Style {
         .add_modifier(Modifier::BOLD)
 }
 
-/// 可见的 pane 光标在宿主网格中的位置和样式。
+/// pane 光标在宿主网格中的位置和样式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HostCursor {
+    /// 内容区原点换算后的屏幕绝对坐标。
     pub position: (u16, u16),
+    /// 程序是否显示光标；隐藏时坐标依然有效。
+    pub visible: bool,
     pub shape: CursorShape,
     pub blinking: bool,
 }
@@ -161,6 +176,7 @@ pub struct HostCursor {
 pub(crate) fn host_cursor(area: Rect, frame: &Frame) -> Option<HostCursor> {
     Some(HostCursor {
         position: cursor(area, frame)?,
+        visible: frame.cursor.visible,
         shape: if frame.cursor.shape_overridden {
             frame.cursor.shape
         } else {
@@ -170,11 +186,11 @@ pub(crate) fn host_cursor(area: Rect, frame: &Frame) -> Option<HostCursor> {
     })
 }
 
-/// 光标在屏幕上的绝对位置；光标不可见或已在视口外时为 `None`。
+/// 光标在屏幕上的绝对位置；已在视口外时为 `None`。
+///
+/// 位置与可见性分开：`frame.cursor.visible` 为 `false` 时坐标仍然有效，
+/// 宿主光标要停在那里（隐藏），IME 的候选框才不会跟到最后一个绘制的单元格。
 pub fn cursor(area: Rect, frame: &Frame) -> Option<(u16, u16)> {
-    if !frame.cursor.visible {
-        return None;
-    }
     let (x, y) = frame.cursor.position?;
     if x >= area.width || y >= area.height {
         return None;

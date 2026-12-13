@@ -107,6 +107,11 @@ impl State {
     /// 读取结构文档；`DOC` 为空而旧文档有内容时把旧内容写进 `DOC`。
     /// 两者都为空时用默认结构（版本 0）。
     pub async fn load(docs: &Documents<'_>, default_terminal: &str) -> Result<State, Error> {
+        Self::load_with(docs, &Workspace::with_terminal(default_terminal)).await
+    }
+
+    /// 读取结构文档；两者都为空时用给定的默认结构（版本 0）。
+    pub async fn load_with(docs: &Documents<'_>, default: &Workspace) -> Result<State, Error> {
         for _ in 0..MAX_ATTEMPTS {
             let doc = docs
                 .read(DOC)
@@ -121,7 +126,7 @@ impl State {
                 .map_err(|error| Error::Document(document::Error::Call(error)))?;
             let Some(workspace) = workspace_from_doc(&legacy)? else {
                 return Ok(State {
-                    workspace: Workspace::with_terminal(default_terminal),
+                    workspace: default.clone(),
                     version: doc.version,
                     migrated: false,
                 });

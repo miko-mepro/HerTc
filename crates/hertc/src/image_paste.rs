@@ -91,11 +91,14 @@ impl ImagePaste {
             if !directly_remote && !namespaced {
                 return None;
             }
+            // 生命周期身份以 terminal record 为准：attach 早于 record 建立时
+            // `created_ms` 还未知，按收敛规则不判为换代（见
+            // `AttachTarget::lifetime_matches`）；record 不存在时只有 popup 放行。
             if !attach.ready
                 || attach.command.is_closed()
-                || attach.target.created_ms.is_none()
                 || !records.get(terminal).map_or(attach.target.popup, |record| {
-                    record.state == "live" && attach.target.created_ms == Some(record.created_ms)
+                    record.state == "live"
+                        && attach.target.lifetime_matches(Some(record.created_ms))
                 })
             {
                 return None;
@@ -291,7 +294,7 @@ async fn verify_terminal(target: &Target) -> Result<(), String> {
         .map_err(|error| error.to_string())?;
     if terminal.address != address
         || terminal.state != "live"
-        || Some(terminal.created_ms) != target.attach.created_ms
+        || !target.attach.lifetime_matches(Some(terminal.created_ms))
     {
         return Err(format!("原终端 {address} 的创建身份已变化"));
     }

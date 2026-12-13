@@ -339,7 +339,7 @@ async fn capture(
         let Target::Pane { pane, terminal, .. } = &target else {
             unreachable!()
         };
-        if !close::app_owns(&app, &target) || crate::workspace::adopt::is_app_pane_id(pane) {
+        if !close::app_owns(&app, &target) || crate::workspace::adopt::is_app_block_id(pane) {
             return Err(removal.error(format!("{pane} 的 herdr-app 归属不允许在此重建终端")));
         }
         match terminals.get(terminal).await {
@@ -517,9 +517,14 @@ async fn restore_pane(
         .space(target.space_id())
         .expect("pane 所属 space 存在");
     let (cwd, on) = place(space);
-    let terminal = crate::app::start(terminals, Some(&cwd), on.as_deref())
-        .await
-        .map_err(|error| removal.error(format!("{} 重建失败：{error}", pane.pane)))?;
+    let terminal = crate::app::start(
+        terminals,
+        Some(&cwd),
+        on.as_deref(),
+        std::collections::BTreeMap::new(),
+    )
+    .await
+    .map_err(|error| removal.error(format!("{} 重建失败：{error}", pane.pane)))?;
     let result = state
         .mutate_checked(docs, async |workspace| {
             if !workspace.pending_worktree_remove.contains(removal) {

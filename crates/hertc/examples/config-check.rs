@@ -489,8 +489,8 @@ fn main() {
     // 3.1 ui.graphics
     check(
         &mut failures,
-        "3.1 ui.graphics 缺省 off",
-        Ui::default().graphics == Graphics::Off && Ui::default().graphics_cell_px.is_none(),
+        "3.1 ui.graphics 缺省 kitty",
+        Ui::default().graphics == Graphics::Kitty && Ui::default().graphics_cell_px.is_none(),
     );
     for (raw, expected) in [("off", Graphics::Off), ("kitty", Graphics::Kitty)] {
         write(&path, &format!("[ui]\ngraphics = \"{raw}\"\n"));
@@ -512,7 +512,7 @@ fn main() {
         diagnostics.iter().any(|diag| diag.key == "ui.graphics"
             && diag.message.contains("off")
             && diag.message.contains("kitty"))
-            && config.ui.graphics == Graphics::Off
+            && config.ui.graphics == Graphics::Kitty
             && config.ui.sidebar_min_width == 30,
     );
     write(&path, "[ui]\ngraphics = 1\n");
@@ -523,7 +523,7 @@ fn main() {
         diagnostics
             .iter()
             .any(|diag| diag.key == "ui.graphics" && diag.message.contains("字符串"))
-            && config.ui.graphics == Graphics::Off,
+            && config.ui.graphics == Graphics::Kitty,
     );
 
     // 3.2 ui.graphics_cell_px

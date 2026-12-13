@@ -35,6 +35,7 @@ fn app_structure(
             id: space.to_string(),
             order: 0,
             label: label.to_string(),
+            custom_label: true,
             cwd: Some("/srv/adopt".to_string()),
             worktree: None,
             tabs: vec![Tab {
@@ -53,10 +54,12 @@ fn app_structure(
                 focus: pane.to_string(),
             }],
         }],
+        named: vec![true],
         dropped_missing: 0,
         dropped_unknown: 0,
         dropped_invalid_id: 0,
         first_reason: None,
+        live: Inventory::from_addresses([terminal]),
     }
 }
 

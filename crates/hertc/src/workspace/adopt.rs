@@ -9,9 +9,10 @@ use std::collections::BTreeSet;
 
 use serde_json::Value;
 
-use crate::workspace::model::{Dir, Leaf, Node, Space, Split, Workspace};
+use crate::workspace::model::{Dir, Leaf, Node, Space, Split, Tab, Workspace};
 
 /// core 里可采纳的终端地址集合；只有在此集合内的终端进入结构。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Inventory {
     addresses: BTreeSet<String>,
 }
@@ -39,6 +40,9 @@ impl Inventory {
 pub struct AppStructure {
     /// 按 app 文档顺序的 spaces。
     pub spaces: Vec<Space>,
+    /// 与 `spaces` 同序：app 是否给了 space 名。
+    /// 假表示名字仍由本地按项目派生，采纳不改已有名字。
+    pub named: Vec<bool>,
     /// 终端不在 inventory 的丢弃次数。
     pub dropped_missing: u32,
     /// 未知节点类型的丢弃次数。
@@ -47,6 +51,8 @@ pub struct AppStructure {
     pub dropped_invalid_id: u32,
     /// 第一条丢弃原因（中文）；没有丢弃时为 None。
     pub first_reason: Option<String>,
+    /// 本次读取使用的 inventory；合并本地待采纳项时用来确认终端仍存活。
+    pub live: Inventory,
 }
 
 /// 读取 `herdr-app` 文档，映射出可采纳的 spaces。
@@ -60,6 +66,7 @@ pub fn read(document: &Value, inventory: &Inventory) -> AppStructure {
         first_reason: None,
     };
     let mut spaces = Vec::new();
+    let mut named_spaces = Vec::new();
     if let Some(entries) = document["spaces"].as_array() {
         for entry in entries {
             let id = entry["id"].as_str().unwrap_or("");
@@ -105,10 +112,13 @@ pub fn read(document: &Value, inventory: &Inventory) -> AppStructure {
             if tabs.is_empty() {
                 continue;
             }
+            let named = !name.is_empty();
+            named_spaces.push(named);
             spaces.push(Space {
                 id: id.to_string(),
                 order: spaces.len() as u32,
                 label: space_label(name, folder),
+                custom_label: named,
                 cwd: (!folder.is_empty()).then(|| folder.to_string()),
                 worktree: None,
                 tabs,
@@ -117,10 +127,12 @@ pub fn read(document: &Value, inventory: &Inventory) -> AppStructure {
     }
     AppStructure {
         spaces,
+        named: named_spaces,
         dropped_missing: reader.dropped_missing,
         dropped_unknown: reader.dropped_unknown,
         dropped_invalid_id: reader.dropped_invalid_id,
         first_reason: reader.first_reason,
+        live: inventory.clone(),
     }
 }
 
@@ -157,10 +169,22 @@ impl AppStructure {
         let mut spaces = Vec::new();
 
         // 采纳的 spaces 在前，按文档顺序；同 id 的本地 tab 提供 zoomed 与可沿用的 focus。
-        for adopted in &self.spaces {
+        // app 没给名字的 space 继续用本地名字，它随首个 pane 所在项目更新。
+        for (adopted, named) in self.spaces.iter().zip(&self.named) {
             let mut space = adopted.clone();
-            if let Some(local) = workspace.space(&space.id).filter(|local| local.cwd == space.cwd) {
-                space.worktree.clone_from(&local.worktree);
+            if let Some(local) = workspace.space(&space.id) {
+                // 同一 space 的显式 checkout 优先于 app folder。
+                if local.worktree.is_some() {
+                    space.cwd.clone_from(&local.cwd);
+                    space.worktree.clone_from(&local.worktree);
+                }
+                if !named {
+                    space.label.clone_from(&local.label);
+                    space.custom_label = local.custom_label;
+                }
+                // 同 id 的本地 tab 或 pane 还没被 app 列出时先留在原位，避免创建后到
+                // app 采纳之间本地结构丢项；终端仍存活是保留的前提。
+                merge_pending(&mut space, local, &adopted_terminals, &self.live);
             }
             for tab in &mut space.tabs {
                 apply_right_click_passthrough(&mut tab.tree, &passthrough_panes);
@@ -172,24 +196,30 @@ impl AppStructure {
             spaces.push(space);
         }
 
-        // 本地其余 spaces 在后：app 形状的 id 归 app，其余保留并裁掉已被采纳的终端。
+        // 本地其余 spaces 在后。app 形状的 space/tab 已随 labels 交给 app，只保留仍存活、
+        // 还没被 app 接住的本地 pane；非 app 形状的 space 是纯本地对象，沿用原有取舍。
+        // app 拥有而当前文档不再列出的 pane 一律丢弃，不因终端仍存活而复活。
+        let adopted_spaces: BTreeSet<&str> =
+            self.spaces.iter().map(|space| space.id.as_str()).collect();
         for local in &workspace.spaces {
-            if is_app_space_id(&local.id) {
+            if adopted_spaces.contains(local.id.as_str()) {
                 continue;
             }
             let mut space = local.clone();
+            let require_live = is_app_space_id(&local.id);
             let mut tabs = Vec::new();
             for tab in &local.tabs {
-                let Some(tree) = prune_node(tab.tree.clone(), &adopted_terminals) else {
+                let Some(tree) = prune_pending(
+                    tab.tree.clone(),
+                    &adopted_terminals,
+                    &self.live,
+                    require_live,
+                ) else {
                     continue;
                 };
                 let mut tab = tab.clone();
                 tab.tree = tree;
-                let mut panes = Vec::new();
-                tab.tree.panes(&mut panes);
-                if !panes.iter().any(|(pane, _)| *pane == tab.focus) {
-                    tab.focus = tab.tree.first_pane().unwrap_or_default().to_string();
-                }
+                fix_focus(&mut tab);
                 tabs.push(tab);
             }
             if tabs.is_empty() {
@@ -318,16 +348,20 @@ impl Reader<'_> {
     }
 
     fn map_block(&mut self, value: &Value) -> Option<Node> {
-        let id = value["id"].as_str().unwrap_or("");
-        if !is_app_pane_id(id) {
-            self.dropped_invalid_id += 1;
-            self.note(format!("block id 形状非法：{id}"));
-            return None;
-        }
         let terminal = value["content"]["terminal"].as_str().unwrap_or("");
         if terminal.is_empty() {
             self.dropped_missing += 1;
-            self.note(format!("block {id} 缺少终端"));
+            self.note("block 缺少终端".to_string());
+            return None;
+        }
+        let id = value["id"].as_str().unwrap_or("");
+        // `p`+32 hex 是 app 自己创建的块；`adopt:p:<terminal>` 是 app 接纳带
+        // herdr.space/herdr.tab 标签的终端后生成的块，后缀必须就是同一终端的地址。
+        let valid_id = is_app_pane_id(id)
+            || (is_adopted_pane_id(id) && id.strip_prefix(ADOPTED_PANE_PREFIX) == Some(terminal));
+        if !valid_id {
+            self.dropped_invalid_id += 1;
+            self.note(format!("block id 形状非法：{id}"));
             return None;
         }
         if !self.inventory.contains(terminal) {
@@ -434,14 +468,65 @@ fn combine(mut items: Vec<(Node, f64)>, dir: Dir) -> Option<Node> {
     }))
 }
 
-/// 去掉终端在 `adopted` 中的叶子；split 只剩一侧时折叠成该侧。
-fn prune_node(node: Node, adopted: &BTreeSet<String>) -> Option<Node> {
+/// 把同 id 本地 space 里尚未被 app 列出的 tab 与 pane 合进采纳结果。
+/// 已有 app 位置的终端不重复；app 形状的 pane 已经归 app，不从本地复活。
+fn merge_pending(
+    space: &mut Space,
+    local: &Space,
+    adopted: &BTreeSet<String>,
+    live: &Inventory,
+) {
+    for tab in &mut space.tabs {
+        let Some(local_tab) = local.tabs.iter().find(|item| item.id == tab.id) else {
+            continue;
+        };
+        // 只取本地还没被 app 列出的部分，保留它自己的 split 方向与比例；
+        // 与 app 的树并排时用一次 `Dir::H`/0.5 接到右侧，等 app 自己接纳后再以 app 布局为准。
+        let Some(pending) = prune_pending(local_tab.tree.clone(), adopted, live, true) else {
+            continue;
+        };
+        let old = tab.tree.clone();
+        tab.tree = Node::Split(Split {
+            dir: Dir::H,
+            ratio: 0.5,
+            a: Box::new(old),
+            b: Box::new(pending),
+        });
+    }
+    // app 还没列出、但已经带 app 形状 id 的本地 tab（新建 tab 后到 app 采纳之间）。
+    for local_tab in &local.tabs {
+        if space.tabs.iter().any(|tab| tab.id == local_tab.id) {
+            continue;
+        }
+        let Some(tree) = prune_pending(local_tab.tree.clone(), adopted, live, true) else {
+            continue;
+        };
+        let mut tab = local_tab.clone();
+        tab.tree = tree;
+        fix_focus(&mut tab);
+        space.tabs.push(tab);
+    }
+}
+
+/// 保留还没被 app 接住的本地 pane：去掉 app 已列出的终端、app 形状的 pane，
+/// 以及（共享对象里）终端已不在 inventory 的 pane。
+fn prune_pending(
+    node: Node,
+    adopted: &BTreeSet<String>,
+    live: &Inventory,
+    require_live: bool,
+) -> Option<Node> {
     match node {
-        Node::Leaf(leaf) => (!adopted.contains(&leaf.terminal)).then_some(Node::Leaf(leaf)),
+        Node::Leaf(leaf) => {
+            let keep = !adopted.contains(&leaf.terminal)
+                && !is_app_block_id(&leaf.pane)
+                && (!require_live || live.contains(&leaf.terminal));
+            keep.then_some(Node::Leaf(leaf))
+        }
         Node::Split(split) => {
             match (
-                prune_node(*split.a, adopted),
-                prune_node(*split.b, adopted),
+                prune_pending(*split.a, adopted, live, require_live),
+                prune_pending(*split.b, adopted, live, require_live),
             ) {
                 (Some(a), Some(b)) => Some(Node::Split(Split {
                     dir: split.dir,
@@ -452,6 +537,15 @@ fn prune_node(node: Node, adopted: &BTreeSet<String>) -> Option<Node> {
                 (a, b) => a.or(b),
             }
         }
+    }
+}
+
+/// 焦点 pane 被裁掉时落到树里的第一个 pane。
+fn fix_focus(tab: &mut Tab) {
+    let mut panes = Vec::new();
+    tab.tree.panes(&mut panes);
+    if !panes.iter().any(|(pane, _)| *pane == tab.focus) {
+        tab.focus = tab.tree.first_pane().unwrap_or_default().to_string();
     }
 }
 
@@ -476,19 +570,70 @@ pub fn is_app_pane_id(id: &str) -> bool {
     is_app_id("p", id)
 }
 
-/// space 显示名：`name` 非空取之，否则取 `folder` 的 basename，都为空取 `space`。
+/// 接纳带标签终端后 app 生成的块 id 前缀：`adopt:p:<terminal>`。
+const ADOPTED_PANE_PREFIX: &str = "adopt:p:";
+
+/// app 接纳终端后生成的块 id；后缀必须非空，是否等于 `content.terminal` 由读取时核对。
+pub fn is_adopted_pane_id(id: &str) -> bool {
+    id.strip_prefix(ADOPTED_PANE_PREFIX)
+        .is_some_and(|terminal| !terminal.is_empty())
+}
+
+/// app 可能生成的任一 pane 块 id（`p`+32 hex 或 `adopt:p:<terminal>`）。
+pub fn is_app_block_id(id: &str) -> bool {
+    is_app_pane_id(id) || is_adopted_pane_id(id)
+}
+
+/// 新 space 的 app 兼容 id：`sp` + 32 位小写十六进制。
+pub fn new_app_space_id() -> String {
+    new_app_id("sp")
+}
+
+/// 新 tab 的 app 兼容 id：`tb` + 32 位小写十六进制。
+pub fn new_app_tab_id() -> String {
+    new_app_id("tb")
+}
+
+fn new_app_id(prefix: &str) -> String {
+    format!("{prefix}{}", random_hex32())
+}
+
+/// 32 位小写十六进制随机串；`/dev/urandom` 不可用时退回进程内唯一值。
+fn random_hex32() -> String {
+    use std::io::Read;
+
+    let mut bytes = [0u8; 16];
+    if std::fs::File::open("/dev/urandom")
+        .and_then(|mut file| file.read_exact(&mut bytes))
+        .is_ok()
+    {
+        return format!("{:032x}", u128::from_be_bytes(bytes));
+    }
+    #[cfg(windows)]
+    {
+        if getrandom::fill(&mut bytes).is_ok() {
+            return format!("{:032x}", u128::from_be_bytes(bytes));
+        }
+    }
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    format!(
+        "{:016x}{:08x}{:08x}",
+        nanos as u64,
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed) as u32
+    )
+}
+
+/// space 显示名：app 给了名字取之，否则按 folder 派生。
+/// 派生规则与 herdr app 的 `fallback_label_from_cwd` 一致（home 为 `~`）。
 fn space_label(name: &str, folder: &str) -> String {
     if !name.is_empty() {
         return name.to_string();
     }
-    let base = folder
-        .trim_end_matches('/')
-        .rsplit('/')
-        .next()
-        .unwrap_or("");
-    if base.is_empty() {
-        "space".to_string()
-    } else {
-        base.to_string()
-    }
+    crate::workspace::naming::fallback_label((!folder.is_empty()).then_some(folder))
 }

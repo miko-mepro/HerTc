@@ -9,7 +9,7 @@ mod integrations;
 mod peek;
 
 use std::cell::Cell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::collections::btree_map::Entry;
 use std::io::{IsTerminal, Write};
 use std::process::ExitCode;
@@ -25,7 +25,8 @@ use crossterm::event::{
 };
 use crossterm::execute;
 use crossterm::terminal::{
-    EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
+    DisableLineWrap, EnableLineWrap, EnterAlternateScreen, LeaveAlternateScreen,
+    disable_raw_mode, enable_raw_mode,
 };
 use hc_proto::client::{AttachError, CloseReason};
 use hc_proto::endpoint::Endpoint;
@@ -44,7 +45,7 @@ use hertc::endpoint::{
     ActivateEndpoint, ClientEndpointId, EndpointCatalog, EndpointChange, EndpointFocusTarget,
     EndpointRegistry, EndpointState, EndpointUpdate, MachineTarget,
 };
-use hertc::git::board::{Finished, PanePlace, ProbeRequest};
+use hertc::git::board::{Finished, GitBoard, PanePlace, ProbeRequest};
 use hertc::git::probe::{self, RepoFacts};
 use hertc::graphics::{self, Graphics, GraphicsOp, Occluder, PaneView};
 use hertc::host;
@@ -69,6 +70,7 @@ use hertc::overlay::overlay::{
 use hertc::overlay::slot::Overlays;
 use hertc::overlay::worktree::{open_create, open_list, open_remove};
 use hertc::popup::{self, PopupGeometry, PopupPane, PopupSize, PopupSnapshot};
+use hertc::render::ansi::{AnsiBackend, HostCursorMemory};
 use hertc::render::hits::Surface;
 use hertc::render::overlay as overlay_render;
 use hertc::render::pane;
@@ -85,6 +87,7 @@ use hertc::sound;
 use hertc::ui::tab_bar_status;
 use hertc::workspace::adopt;
 use hertc::workspace::model::{Dir, Nav, Rect, Workspace};
+use hertc::workspace::naming;
 use hertc::workspace::ops::{OpError, Target as StructureTarget};
 use hertc::workspace::{state, worktree as workspace_worktree};
 use hertc::worktree::model::{RawEntry, Source, WorktreeSpaceMembership};
@@ -94,7 +97,6 @@ use hertc_engine::document::Documents;
 use hertc_engine::session;
 use hertc_engine::terminal::{ExecError, ExecResult, Terminals};
 use ratatui::Terminal;
-use ratatui::backend::CrosstermBackend;
 use ratatui::style::Style;
 use tokio::sync::mpsc;
 
@@ -103,6 +105,9 @@ use input_lease::InputLeaseTable;
 use endpoint_activation::{Activation, ActivationLayout, PreparedEndpoint};
 use integrations::IntegrationUi;
 use peek::Peek;
+
+/// 宿主终端的 ratatui 类型：帧字节由 [`AnsiBackend`] 按同步块顺序提交。
+type HostTerminal = Terminal<AnsiBackend<std::io::Stdout>>;
 
 /// 状态行里消息的保留时长。
 const STATUS_TTL: Duration = Duration::from_secs(5);
@@ -399,6 +404,8 @@ impl WorktreeUi {
     fn begin(
         &mut self,
         intent: WorktreeIntent,
+        target_space: Option<&str>,
+        git: Option<&GitBoard>,
         app: &App<'_>,
         records: &BTreeMap<String, TerminalRecord>,
         machines: &[hc_proto::machine::MachineView],
@@ -424,10 +431,14 @@ impl WorktreeUi {
         }
         let loading = Overlay::new(intent.overlay_kind());
         overlays.open(loading, router);
-        let place = if intent == WorktreeIntent::Remove {
-            app.workspace().space(app.space()).and_then(|space| {
+        let space_id = target_space.unwrap_or_else(|| app.space());
+        let place = if target_space.is_some() || intent == WorktreeIntent::Remove {
+            app.workspace().space(space_id).and_then(|space| {
                 if let Some(checkout) = &space.worktree {
                     return Some(PanePlace { cwd: checkout.checkout_path.clone(), machine: checkout.machine.clone() });
+                }
+                if let Some(place) = git.and_then(|board| board.space_place(space)) {
+                    return place.resolve_machine(machines);
                 }
                 workspace_worktree::identity_place(space, |terminal| records.get(terminal))
                     .and_then(|place| place.resolve_machine(machines))
@@ -437,12 +448,12 @@ impl WorktreeUi {
         };
         if let Some(place) = place {
             self.busy = true;
-            self.remove_space = (intent == WorktreeIntent::Remove).then(|| app.space().to_string());
+            self.remove_space = (intent == WorktreeIntent::Remove).then(|| space_id.to_owned());
             self.probe = Some((place, WorktreeProbe::Source(intent)));
             return;
         }
         // 新 pane 已写入结构时，当前 viewer 可能仍在等它的 created 事件。
-        let reason = if intent != WorktreeIntent::Remove
+        let reason = if target_space.is_none() && intent != WorktreeIntent::Remove
             && let Some(terminal) = app.focus().and_then(|pane| app.terminal_of(&pane))
         {
             if jobs.send(WorktreeJob::Locate { intent, terminal }).is_ok() {
@@ -1388,12 +1399,36 @@ struct AttachTarget {
 }
 
 impl AttachTarget {
+    /// 终端地址相同、生命周期身份是否一致。
+    ///
+    /// attach 可能在 terminal record 到达之前就建立，那时 `created_ms` 还是
+    /// 未知。未知一侧是同一地址的同一 attach，不判为换代；两侧都已知时
+    /// 必须相等。这条规则是「未知收敛到已知、已知不回退」的唯一判据，
+    /// 所有跨来源（attach 目标、检测目标、record）的比较都走它。
+    fn lifetime_matches(&self, created_ms: Option<u64>) -> bool {
+        match (self.created_ms, created_ms) {
+            (Some(mine), Some(theirs)) => mine == theirs,
+            _ => true,
+        }
+    }
+
+    /// 是否同一个 attach 目标（结构位置、终端地址与生命周期身份都一致）。
+    fn same_target(&self, other: &AttachTarget) -> bool {
+        self.space == other.space
+            && self.tab == other.tab
+            && self.pane == other.pane
+            && self.terminal == other.terminal
+            && self.popup == other.popup
+            && self.lifetime_matches(other.created_ms)
+            && other.lifetime_matches(self.created_ms)
+    }
+
     fn is_current(&self, app: &App<'_>, records: &BTreeMap<String, TerminalRecord>) -> bool {
         app.workspace().tab(&self.space, &self.tab)
             .and_then(|tab| tab.tree.terminal(&self.pane)) == Some(self.terminal.as_str())
-            && records.get(&self.terminal).is_none_or(|record| {
-                self.created_ms.is_none_or(|created_ms| created_ms == record.created_ms)
-            })
+            && records
+                .get(&self.terminal)
+                .is_none_or(|record| self.lifetime_matches(Some(record.created_ms)))
     }
 
     fn is_current_with_popup(
@@ -1409,11 +1444,12 @@ impl AttachTarget {
             && popup.is_some_and(|popup| {
                 popup.owner_tab == self.tab && popup.pane_id() == self.pane
                     && popup.active_terminal().is_some_and(|terminal| {
-                        terminal.address == self.terminal && Some(terminal.created_ms) == self.created_ms
+                        terminal.address == self.terminal
+                            && self.lifetime_matches(Some(terminal.created_ms))
                     })
             })
             && records.get(&self.terminal).is_none_or(|record| {
-                record.state == "live" && Some(record.created_ms) == self.created_ms
+                record.state == "live" && self.lifetime_matches(Some(record.created_ms))
             })
     }
 }
@@ -1434,7 +1470,7 @@ fn notification_target_presented(
         && hits.pane_visible(pane)
         && attachments.get(terminal).is_some_and(|attach| {
             attach.ready && attach.target.space == *space && attach.target.tab == *tab
-                && attach.target.pane == *pane && attach.target.created_ms == *created_ms
+                && attach.target.pane == *pane && attach.target.lifetime_matches(*created_ms)
         })
 }
 
@@ -1492,6 +1528,8 @@ impl Screen {
         execute!(
             std::io::stdout(),
             EnterAlternateScreen,
+            // 全屏绘制按绝对坐标换行，禁止宿主在右下角自动滚动。
+            DisableLineWrap,
             EnableFocusChange,
             EnableBracketedPaste,
             crossterm::style::Print(host::HOST_COLOR_SCHEME_REPORT_ENABLE_SEQUENCE)
@@ -1511,6 +1549,9 @@ impl Screen {
     }
 
     fn release(&self) -> std::io::Result<()> {
+        // 先结束可能还开着的同步输出块：出错或中途退出时终端不会停在
+        // "半帧" 状态。
+        let sync = write_stdout(b"\x1b[?2026l");
         #[cfg(unix)]
         let keyboard = if self.keyboard_pushed.replace(false) {
             execute!(std::io::stdout(), crossterm::event::PopKeyboardEnhancementFlags)
@@ -1534,10 +1575,16 @@ impl Screen {
         let screen = execute!(
             std::io::stdout(),
             crossterm::cursor::Show,
+            EnableLineWrap,
             LeaveAlternateScreen,
             SetCursorStyle::DefaultUserShape
         );
-        keyboard.and(tracking).and(mouse).and(screen).and(disable_raw_mode())
+        sync.map_err(|_| std::io::Error::other("结束同步输出失败"))
+            .and(keyboard)
+            .and(tracking)
+            .and(mouse)
+            .and(screen)
+            .and(disable_raw_mode())
     }
 
     fn set_mouse_capture(&mut self, input: &InputReader, enabled: bool) -> Result<(), String> {
@@ -1724,7 +1771,7 @@ async fn run(
     let mut screen = Screen::enter(config.ui.mouse_capture)?;
     let kitty_active = Rc::new(Cell::new(false));
     let _kitty_cleanup = KittyCleanup::new(Rc::clone(&kitty_active));
-    let mut terminal = Terminal::new(CrosstermBackend::new(std::io::stdout()))?;
+    let mut terminal = Terminal::new(AnsiBackend::new(std::io::stdout()))?;
     // 全屏 resize 清除显示和绘制缓冲，stdin 始终由 reader 独占。
     terminal.resize(terminal.size()?.into())?;
 
@@ -1782,7 +1829,8 @@ async fn run(
     );
     let mut graphics = Graphics::new();
     let mut render = RenderLoop::default();
-    let mut redraw_on_focus = false;
+    let mut cursor_memory = HostCursorMemory::default();
+    let mut full_redraw = false;
     let mut attachments = Attachments::new();
     let mut applied_rects: Vec<(String, String, Rect)> = Vec::new();
     let mut applied_popup = None;
@@ -1808,7 +1856,9 @@ async fn run(
     let mut last_poll = Instant::now();
     let mut app_due: Option<Instant> = None;
     let mut quit = false;
-    let mut pending_mouse = None;
+    let mut pending_mouse: VecDeque<MouseEvent> = VecDeque::new();
+    // 队列里的事件还需要等一帧提交后才能按命中处理。
+    let mut pending_mouse_wait = false;
 
     if let Err(error) = app.reconcile_command_panes().await {
         report_app_error(&mut status, &mut status_until, error);
@@ -1883,13 +1933,20 @@ async fn run(
             clipboard_feedback = None;
             render.mark_dirty();
         }
-        if pending_mouse.is_some()
+        // 同步输出压住的帧到点就放行：程序不写结束标记时 pane 只等这一帧。
+        if view.release_sync(Instant::now()) {
+            render.mark_output();
+        }
+        // 只有队列里的事件确实要读新命中时才等这一帧；同一稳定区域里的
+        // 连续滚轮在一次等待之后按序逐个处理，不再逐个等 16ms。
+        if pending_mouse_wait
             && let Some(deadline) = render.next_frame_at()
         {
             tokio::time::sleep_until(deadline.into()).await;
         }
         if render.tick(Instant::now()) {
-            if std::mem::take(&mut redraw_on_focus) {
+            pending_mouse_wait = false;
+            if std::mem::take(&mut full_redraw) {
                 // Fullscreen resize 重新写出整帧，stdin 始终由 reader 独占。
                 terminal.resize(terminal.size()?.into())?;
                 if kitty_enabled {
@@ -1986,6 +2043,7 @@ async fn run(
                 (&endpoints, &active_endpoint),
                 peek.as_mut(),
                 popup_slot,
+                &mut cursor_memory,
             )?;
             if kitty_enabled {
                 let mut pane_rects = drawn_hits.panes.clone();
@@ -2047,6 +2105,9 @@ async fn run(
                 let ops = graphics.frame_with_popup(&views, &occluders, popup);
                 if !ops.is_empty() {
                     write_stdout(&graphics::encode(&ops))?;
+                    // 放置图像前的 CUP 会把 IME 锚点带到图像左上角，
+                    // 帧后写完了要立刻拉回最终光标。
+                    terminal.backend_mut().reassert_frame_cursor()?;
                 }
                 if let Some(note) = graphics.take_note() {
                     set_status(&mut status, &mut status_until, note);
@@ -2166,6 +2227,7 @@ async fn run(
             .chain(activation.as_ref().map(|pending| pending.deadline))
             .chain(peek.as_ref().and_then(Peek::deadline))
             .chain(render.next_frame_at())
+            .chain(view.sync_wake())
             .min()
             .map(|deadline| {
                 deadline
@@ -2200,7 +2262,6 @@ async fn run(
             && (popup_modal || router.stack().top() == Mode::Normal && !router.waiting_prefix()))
             .then_some(input_attachment).flatten();
         image_paste.update_target(Some(entry), paste_attachment, &agents.records);
-        let queued_mouse = pending_mouse.is_some();
         let replay = image_paste.replay.take();
         let replaying = replay.is_some();
         let image_read = image_paste.read.as_mut();
@@ -2208,7 +2269,7 @@ async fn run(
         let uploading = !image_paste.uploads.is_empty();
         let opening = activation.as_mut().and_then(|pending| pending.opening.as_mut());
         let observing = peek.as_mut();
-        let received = match replay.or_else(|| pending_mouse.take().map(InputEvent::Mouse)) {
+        let received = match replay.or_else(|| pending_mouse.pop_front().map(InputEvent::Mouse)) {
             Some(event) => Ok(Some(UiEvent::Input(event))),
             None => {
                 tokio::time::timeout(wait, async {
@@ -2275,12 +2336,14 @@ async fn run(
                     if focused {
                         input.expect_appearance_reply();
                         host::send_appearance_query()?;
-                        redraw_on_focus |= config.ui.redraw_on_focus_gained;
+                        full_redraw |= config.ui.redraw_on_focus_gained;
                     }
                     render.mark_dirty();
                 }
             }
             Ok(Some(UiEvent::Input(InputEvent::Resize))) => {
+                // 多次 resize 可能合并为一次事件，最终尺寸相同也要重建宿主网格。
+                full_redraw = true;
                 if let Some(state) = navigate.as_mut() {
                     state.reveal_mobile_workspace = true;
                 }
@@ -2351,20 +2414,40 @@ async fn run(
                     image_paste.start_read(event, source);
                     continue;
                 }
-                // 点击与滚轮在下一帧提交后读取命中，保留输入顺序与帧间隔。
-                if !queued_mouse
-                    && let InputEvent::Mouse(mouse) = &event
+                // 鼠标按命中帧处理：命中区域过期（终端网格与命中图不一致）时
+                // 必须等一帧重新布局；点击与拖动还要等任何本地变化提交。滚动
+                // 不改命中图，只在命中图过期或有本地变化待提交时等，所以连续
+                // 输出时滚轮能直接处理。队列非空时一律排到队尾，保持顺序。
+                let wheel = matches!(
+                    &event,
+                    InputEvent::Mouse(mouse) if matches!(
+                        mouse.kind,
+                        MouseEventKind::ScrollUp
+                            | MouseEventKind::ScrollDown
+                            | MouseEventKind::ScrollLeft
+                            | MouseEventKind::ScrollRight
+                    )
+                );
+                if let InputEvent::Mouse(mouse) = &event
                     && !matches!(mouse.kind, MouseEventKind::Moved | MouseEventKind::Drag(_))
                 {
                     let size = terminal.size()?;
-                    if surface_hits
+                    let expired = surface_hits
                         .area
-                        .is_none_or(|rect| (rect.w, rect.h) != (size.width, size.height))
-                    {
+                        .is_none_or(|rect| (rect.w, rect.h) != (size.width, size.height));
+                    if expired {
                         render.mark_dirty();
                     }
-                    if render.is_dirty() {
-                        pending_mouse = Some(*mouse);
+                    // 滚动只要命中图不过期就不用等；点击与拖动等本地变化提交。
+                    let pending_layout = if wheel {
+                        render.local_is_dirty()
+                    } else {
+                        render.is_dirty()
+                    };
+                    let needs_frame = expired || pending_layout;
+                    if needs_frame || !pending_mouse.is_empty() {
+                        pending_mouse_wait |= needs_frame;
+                        pending_mouse.push_back(*mouse);
                         continue;
                     }
                 }
@@ -2507,7 +2590,14 @@ async fn run(
                         set_status(&mut status, &mut status_until, format!("{}：{reason}", entry.label));
                     }
                 }
-                render.mark_dirty();
+                // 滚动只改滚动位置与发给 pane 的字节，不改命中图：别让滚动
+                // 自己把下一帧变成「等命中」。浮层里的滚轮可能改条目行，仍按
+                // 本地变化处理。
+                if wheel && overlays.active().is_none() {
+                    render.mark_output();
+                } else {
+                    render.mark_dirty();
+                }
             }
             Ok(Some(UiEvent::Endpoint(update))) if update.id == active_endpoint => {
                 let entry = endpoints.get(&update.id).expect("活动 endpoint 已登记");
@@ -2772,6 +2862,8 @@ async fn run(
                 }
                 let pane = &target.pane;
                 let repaint = matches!(&event, PaneEvent::Repaint(_));
+                // 终端输出只改单元格，命中图不变；流结束会改 attach 与结构。
+                let output_only = matches!(&event, PaneEvent::Output(_) | PaneEvent::Repaint(_));
                 match event {
                     PaneEvent::Output(bytes) | PaneEvent::Repaint(bytes) => {
                         if !target.popup && let Some(entry) = endpoints.get_mut(&active_endpoint) {
@@ -2816,7 +2908,11 @@ async fn run(
                         }
                     }
                 }
-                render.mark_dirty();
+                if output_only {
+                    render.mark_output();
+                } else {
+                    render.mark_dirty();
+                }
             }
             Ok(Some(UiEvent::GitFacts { endpoint, generation, request, result })) => {
                 if let Some(entry) = endpoints.get_mut(&endpoint)
@@ -2824,7 +2920,7 @@ async fn run(
                     && entry.connection().is_some_and(|connection| !connection.client().is_closed())
                     && let Some(Finished { changed, failure, requested }) = entry.git.finish(
                         &request,
-                        result.as_ref().cloned().map_err(ToString::to_string),
+                        result.clone(),
                     )
                 {
                     if changed {
@@ -3095,6 +3191,14 @@ async fn run(
             &git_tx, now,
         ) {
             render.mark_dirty();
+        }
+        if let Some(entry) = endpoints.get(&active_endpoint) {
+            let labels = derived_space_labels(app.workspace(), &entry.git, &agents.records);
+            match app.apply_space_labels(&labels, &entry.git).await {
+                Ok(true) => render.mark_dirty(),
+                Ok(false) => {}
+                Err(error) => report_app_error(&mut status, &mut status_until, error),
+            }
         }
         if online {
             if let Some(generation) = tab_bar_status.due_datetime(now) {
@@ -3706,7 +3810,7 @@ async fn handle_input(
     view: &mut View,
     attachments: &mut Attachments,
     drag: &mut Option<SplitterDrag>,
-    terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>,
+    terminal: &mut HostTerminal,
     config: &config::Config,
     status: &mut String,
     status_until: &mut Option<Instant>,
@@ -3897,10 +4001,12 @@ async fn handle_input(
     if overlays.active().is_some() {
         view.clear_link_hover();
         let integration_endpoint = navigation.endpoints.get(navigation.active);
+        let mut context = None;
         match event {
             CEvent::Key(key) if key.kind == KeyEventKind::Press => {
                 overlay_key(
                     key,
+                    &mut context,
                     app,
                     worktree,
                     worktree_jobs,
@@ -3919,6 +4025,7 @@ async fn handle_input(
             CEvent::Mouse(mouse) => {
                 overlay_mouse(
                     &mouse,
+                    &mut context,
                     app,
                     worktree,
                     worktree_jobs,
@@ -3937,6 +4044,33 @@ async fn handle_input(
                 .await;
             }
             _ => {}
+        }
+        if let Some(item) = context
+            && let Some((target, source)) = overlays.close(router).and_then(Overlay::context_targets)
+        {
+            use hertc::overlay::context_menu::Item;
+            let intent = match item {
+                Item::NewWorktree => Some(WorktreeIntent::Create),
+                Item::OpenWorktree => Some(WorktreeIntent::Open),
+                Item::RemoveWorktree => Some(WorktreeIntent::Remove),
+                _ => None,
+            };
+            if let Some(intent) = intent {
+                let machines = integration_endpoint.filter(|entry| entry.machines_current())
+                    .map_or(&[][..], |entry| entry.machines.as_slice());
+                worktree.begin(intent, Some(target.space_id()), integration_endpoint.map(|entry| &entry.git),
+                    app, records, machines,
+                    worktree_jobs, overlays, router, status, status_until);
+            } else if item == Item::ToggleGroup {
+                if let Some(entry) = integration_endpoint
+                    && let Some(space) = app.workspace().space(target.space_id())
+                    && let Some(member) = sidebar::worktree_membership(space, &entry.git)
+                {
+                    sidebar.scroll.toggle_worktree(Some(entry.id.clone()), member.group());
+                }
+            } else if let Err(error) = apply_context_item(item, target, source, app, config, overlays, router).await {
+                report_app_error(status, status_until, error);
+            }
         }
         if overlays.active().is_none() {
             *overlay_grab = None;
@@ -4158,6 +4292,8 @@ async fn handle_input(
                             .map_or(&[][..], |entry| entry.machines.as_slice());
                         worktree.begin(
                             intent,
+                            None,
+                            navigation.endpoints.get(navigation.active).map(|entry| &entry.git),
                             app,
                             records,
                             machines,
@@ -4396,7 +4532,7 @@ async fn handle_input(
                         }
                     }
                     mouse::RightClickAction::OpenMenu(target) => {
-                        if let Err(error) = open_context_menu(target, app, overlays, router, &mouse).await {
+                        if let Err(error) = open_context_menu(target, app, navigation.endpoints.get(navigation.active), &sidebar.scroll, overlays, router, &mouse).await {
                             report_app_error(status, status_until, error);
                         }
                     }
@@ -4762,12 +4898,13 @@ async fn handle_input(
                             ReorderDrag::Tab { .. } => Ok(()),
                             ReorderDrag::Space { space, pointer, .. } => {
                                 if pointer.is_some() {
-                                    if let Some((target, _)) = surface_hits.sidebar_space_drop_at(
+                                    if let Some((moving, target, _)) = surface_hits.sidebar_space_drag_at(
+                                        &space,
                                         mouse.column,
                                         mouse.row,
                                         &app.workspace().spaces,
                                     ) {
-                                        app.move_space_to(&space, &target).await
+                                        app.move_spaces_to(moving, &target).await
                                     } else {
                                         Ok(())
                                     }
@@ -4836,6 +4973,7 @@ async fn handle_input(
 #[allow(clippy::too_many_arguments)]
 async fn overlay_key(
     key: crossterm::event::KeyEvent,
+    context: &mut Option<hertc::overlay::context_menu::Item>,
     app: &mut App<'_>,
     worktree: &mut WorktreeUi,
     worktree_jobs: &mpsc::UnboundedSender<WorktreeJob>,
@@ -4894,6 +5032,10 @@ async fn overlay_key(
                 .active_mut()
                 .map(|overlay| overlay.handle_key(key))
                 .unwrap_or(OverlayOutcome::None);
+            if let OverlayOutcome::Context(item) = outcome {
+                *context = Some(item);
+                return;
+            }
             apply_overlay_outcome(
                 outcome,
                 app,
@@ -5031,13 +5173,6 @@ async fn apply_overlay_outcome(
             overlays.close(router);
             apply_menu_action(action, config, overlays, router, quit, reload);
         }
-        OverlayOutcome::Context(item) => {
-            if let Some((target, source)) = overlays.close(router).and_then(Overlay::context_targets)
-                && let Err(error) = apply_context_item(item, target, source, app, config, overlays, router).await
-            {
-                report_app_error(status, status_until, error);
-            }
-        }
         _ => {}
     }
 }
@@ -5051,6 +5186,16 @@ async fn request_close(
     router: &mut Router,
 ) -> Result<(), hertc::app::Error> {
     let request = app.prepare_close(target).await?;
+    confirm_or_close(request, app, config, overlays, router).await
+}
+
+async fn confirm_or_close(
+    request: hertc::workspace::close::CloseRequest,
+    app: &mut App<'_>,
+    config: &config::Config,
+    overlays: &mut Overlays,
+    router: &mut Router,
+) -> Result<(), hertc::app::Error> {
     if config.ui.confirm_close && request.needs_confirmation() {
         let space = app.workspace().space(request.space_id()).ok_or(hertc::app::Error::Empty)?;
         overlays.open(Overlay::confirm_close(request, &space.label), router);
@@ -5063,6 +5208,7 @@ async fn request_close(
 #[allow(clippy::too_many_arguments)]
 async fn overlay_mouse(
     mouse: &crossterm::event::MouseEvent,
+    context: &mut Option<hertc::overlay::context_menu::Item>,
     app: &mut App<'_>,
     worktree: &mut WorktreeUi,
     worktree_jobs: &mpsc::UnboundedSender<WorktreeJob>,
@@ -5103,6 +5249,10 @@ async fn overlay_mouse(
                 (MouseEventKind::Down(MouseButton::Left), None) => OverlayOutcome::Close,
                 _ => OverlayOutcome::None,
             };
+            if let OverlayOutcome::Context(item) = outcome {
+                *context = Some(item);
+                return;
+            }
             apply_overlay_outcome(
                 outcome, app, overlays, router, config, status, status_until, quit, reload,
             ).await;
@@ -5347,7 +5497,17 @@ async fn apply_context_item(
             open_rename_prompt(target, app, overlays, router)
         }
         Item::NewTab => request_new_tab(target, app, config, overlays, router).await,
-        Item::CloseSpace | Item::CloseTab | Item::ClosePane => {
+        Item::NewWorktree | Item::OpenWorktree | Item::RemoveWorktree | Item::ToggleGroup => unreachable!(),
+        Item::CloseSpace | Item::CloseGroup => {
+            app.refresh_target(&target).await?;
+            let request = app.prepare_close(target).await?;
+            if (request.worktree_group_len() > 0) != (item == Item::CloseGroup) {
+                return Err(hertc::app::Error::Workspace(
+                    hertc::workspace::ops::OpError::TargetChanged(request.space_id().to_owned())));
+            }
+            confirm_or_close(request, app, config, overlays, router).await
+        }
+        Item::CloseTab | Item::ClosePane => {
             app.refresh_target(&target).await?;
             if let StructureTarget::Tab { tab, .. } = &target {
                 app.select_tab(tab)?;
@@ -5440,6 +5600,8 @@ async fn request_new_space(
 async fn open_context_menu(
     target: mouse::ContextTarget<'_>,
     app: &App<'_>,
+    endpoint: Option<&EndpointState>,
+    scroll: &sidebar::Scroll,
     overlays: &mut Overlays,
     router: &mut Router,
     mouse: &crossterm::event::MouseEvent,
@@ -5447,7 +5609,37 @@ async fn open_context_menu(
     use hertc::overlay::context_menu::Target;
     let anchor = (mouse.column, mouse.row);
     let (target, structure, source) = match target {
-        mouse::ContextTarget::Space(space) => (Target::Space, StructureTarget::Space(space.to_string()), None),
+        mouse::ContextTarget::Space(space) => {
+            // 是否 Git space 取侧栏显示分支用的同一份事实；worktree 归属另算，
+            // 探针还没回包时也要给出 New worktree 与 Open worktree。
+            let menu = endpoint.and_then(|entry| {
+                let selected = app.workspace().space(space)?;
+                let member = sidebar::worktree_membership(selected, &entry.git);
+                let persisted = selected.worktree.as_ref();
+                let repo = member.is_some() || persisted.is_some() || entry.git.space_facts(selected).is_some();
+                if !repo { return None; }
+                let linked = member.as_ref().is_some_and(|member| member.is_linked_worktree)
+                    || persisted.is_some_and(|checkout| checkout.is_linked_worktree);
+                let group = member.as_ref().map(|member| member.group());
+                let mut parents = 0;
+                let mut children = false;
+                if let Some(group) = group.as_ref() {
+                    for other in app.workspace().spaces.iter()
+                        .filter_map(|space| sidebar::worktree_membership(space, &entry.git))
+                        .filter(|other| other.group() == *group)
+                    {
+                        if other.is_linked_worktree { children = true; } else { parents += 1; }
+                    }
+                }
+                Some(Target::GitSpace {
+                    linked,
+                    close_group: children && parents == 1,
+                    collapsed: group.filter(|_| children)
+                        .map(|group| scroll.worktree_collapsed(Some(entry.id.clone()), group)),
+                })
+            }).unwrap_or(Target::Space);
+            (menu, StructureTarget::Space(space.to_string()), None)
+        }
         mouse::ContextTarget::Tab(tab) => (Target::Tab, StructureTarget::Tab {
             space: app.space().to_string(),
             tab: tab.to_string(),
@@ -5490,7 +5682,7 @@ fn pane_location(app: &App<'_>, pane: &str) -> Option<(String, String)> {
 fn edit_scrollback_now(
     pane: &str,
     view: &View,
-    terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>,
+    terminal: &mut HostTerminal,
     input: &InputReader,
     screen: &Screen,
 ) -> Result<(), String> {
@@ -5688,7 +5880,7 @@ fn report_app_error(
 
 fn content_area(
     app: &App<'_>,
-    terminal: &Terminal<CrosstermBackend<std::io::Stdout>>,
+    terminal: &HostTerminal,
     config: &config::Config,
     sidebar: &Sidebar,
 ) -> Rect {
@@ -5878,7 +6070,7 @@ async fn confirm_navigate_entry(
 /// 当前终端是否处于单列布局。
 fn mobile_layout_active(
     app: &App<'_>,
-    terminal: &Terminal<CrosstermBackend<std::io::Stdout>>,
+    terminal: &HostTerminal,
     sidebar: &Sidebar,
 ) -> bool {
     let size = terminal.size().unwrap_or(ratatui::layout::Size {
@@ -5915,7 +6107,7 @@ fn send_paste(
 
 #[allow(clippy::too_many_arguments)]
 fn draw(
-    terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>,
+    terminal: &mut HostTerminal,
     app: &App<'_>,
     view: &mut View,
     host_theme: &host::HostTheme,
@@ -5946,12 +6138,20 @@ fn draw(
     (endpoints, active): (&EndpointRegistry, &ClientEndpointId),
     peek: Option<&mut Peek>,
     popup: Option<&PopupPane>,
+    cursor_memory: &mut HostCursorMemory,
 ) -> Result<(Vec<(String, String, Rect)>, hits::Hits), Box<dyn std::error::Error>> {
     let map = router.map();
     let mut out: Vec<(String, String, Rect)> = Vec::new();
     let navigate_selected = navigate.as_deref().and_then(Navigate::selected);
     terminal.autoresize()?;
-    let (native_cursor, surface_hits) = {
+    // 每次调度都重画所有可见 pane 和覆盖层。用 Skip 标记空缓冲区作为
+    // diff 基准，让空格也重新输出，同时保留本帧 VT 的双宽标记。
+    // 不向宿主发清屏指令，避免清掉已有的 kitty placement。
+    for cell in &mut terminal.current_buffer_mut().content {
+        cell.set_diff_option(ratatui::buffer::CellDiffOption::Skip);
+    }
+    terminal.swap_buffers();
+    let (host_cursor, surface_hits) = {
         let mut frame = terminal.get_frame();
         let workspace = app.workspace();
         let active_space = workspace
@@ -6057,10 +6257,11 @@ fn draw(
             );
         }
         if let Some(ReorderDrag::Space {
+            space,
             pointer: Some((col, row)),
             ..
         }) = reorder
-            && let Some((_, marker)) = surfaces.sidebar_space_drop_at(*col, *row, &workspace.spaces)
+            && let Some((_, _, marker)) = surfaces.sidebar_space_drag_at(space, *col, *row, &workspace.spaces)
         {
             frame.buffer_mut().set_stringn(
                 marker.x,
@@ -6142,7 +6343,8 @@ fn draw(
                     Some(tab.focus.as_str()),
                     overlay_state,
                 );
-                surfaces.pane_cursor = caret.map(|cursor| cursor.position);
+                // copy mode 的落点取可见光标；隐藏光标的坐标不参与。
+                surfaces.pane_cursor = caret.filter(|cursor| cursor.visible).map(|cursor| cursor.position);
                 for &region in view.link_hover_regions() {
                     pane::underline_link(frame.buffer_mut(), region);
                     surfaces.link_hover.push(region);
@@ -6330,46 +6532,29 @@ fn draw(
             }
         });
         let caret = surfaces.overlay.as_ref().and_then(|hits| hits.editor_cursor).map(|position| pane::HostCursor {
-            position, shape: hc_vt::CursorShape::Default, blinking: false,
+            position, visible: true, shape: hc_vt::CursorShape::Default, blinking: false,
         }).or(caret);
-        let native_cursor = match caret {
-            Some(cursor) if ui.host_cursor.should_draw() => {
-                // 上游 frame_with_drawn_cursor 对光标所在单元格切换反显。
-                if let Some(cell) = frame.buffer_mut().cell_mut(cursor.position) {
-                    cell.modifier.toggle(ratatui::style::Modifier::REVERSED);
-                }
-                None
+        let mut host_cursor = cursor_memory.resolve(caret, frame.area());
+        if ui.host_cursor.should_draw() {
+            // 上游 frame_with_drawn_cursor：只反显原本可见的光标格；
+            // 宿主光标仍定位在该格但隐藏。
+            if host_cursor.visible
+                && let Some(cell) = frame.buffer_mut().cell_mut((host_cursor.x, host_cursor.y))
+            {
+                cell.modifier.toggle(ratatui::style::Modifier::REVERSED);
             }
-            cursor => cursor,
-        };
-        (native_cursor, surfaces)
+            host_cursor.visible = false;
+        }
+        (host_cursor, surfaces)
     };
-    let position = if let Some(cursor) = native_cursor {
-        crossterm::queue!(terminal.backend_mut(), host_cursor_style(cursor))?;
-        Some(cursor.position.into())
-    } else {
-        None
-    };
-    terminal.apply_buffer_with_cursor(position)?;
+    // 光标交给 backend 在同步块里最后提交，不走 ratatui 的 Show 再 MoveTo。
+    terminal.backend_mut().set_frame_cursor(host_cursor);
+    terminal.apply_buffer_with_cursor(None)?;
     Ok((out, surface_hits))
 }
 
 fn ratatui_rect(rect: Rect) -> ratatui::layout::Rect {
     ratatui::layout::Rect::new(rect.x, rect.y, rect.w, rect.h)
-}
-
-/// 将 pane 光标的 DEC 形状和闪烁映射到宿主终端。
-fn host_cursor_style(cursor: pane::HostCursor) -> SetCursorStyle {
-    use hc_vt::CursorShape;
-    match (cursor.shape, cursor.blinking) {
-        (CursorShape::Default, _) => SetCursorStyle::DefaultUserShape,
-        (CursorShape::Block | CursorShape::BlockHollow, true) => SetCursorStyle::BlinkingBlock,
-        (CursorShape::Block | CursorShape::BlockHollow, false) => SetCursorStyle::SteadyBlock,
-        (CursorShape::Underline, true) => SetCursorStyle::BlinkingUnderScore,
-        (CursorShape::Underline, false) => SetCursorStyle::SteadyUnderScore,
-        (CursorShape::Bar, true) => SetCursorStyle::BlinkingBar,
-        (CursorShape::Bar, false) => SetCursorStyle::SteadyBar,
-    }
 }
 
 /// 按本帧可见的 pane 建流、改尺寸，并丢掉已不存在 pane 的流。
@@ -6650,12 +6835,13 @@ fn sync_git(
         };
         let machines = if entry.machines_current() { entry.machines.as_slice() } else { &[] };
         let available = Terminals::new(&client).exec_unavailable().is_none();
-        let worktree_places = workspace.filter(|workspace| sidebar_visible && available && workspace.spaces.len() > 1)
+        let worktree_places = workspace.filter(|workspace| sidebar_visible && available && !workspace.spaces.is_empty())
             .into_iter().flat_map(|workspace| &workspace.spaces)
             .filter(|space| space.worktree.is_none())
             .filter_map(|space| {
-                let place = workspace_worktree::identity_place(space, terminal)?.resolve_machine(machines)?;
-                Some((space.id.clone(), place))
+                // 独立核实旧 cwd，避免用 pane 的查询结果掩盖无效的 folder。
+                let place = workspace_worktree::identity_place(space, terminal)?;
+                Some((space.id.clone(), place.resolve_machine(machines)?))
             }).collect();
         changed |= entry.git.show_worktrees(worktree_places, now);
         if enabled && let Some(workspace) = workspace {
@@ -6701,6 +6887,40 @@ fn sync_git(
         }
     }
     changed
+}
+
+/// 未由用户命名的 space 名跟随其首个 pane 当前所在的项目：cwd 在仓库内取仓库根目录名，
+/// 不在仓库内取目录名（home 为 `~`）。规则同 herdr app 的 `display_name_from`。
+/// 取不到仓库事实、又没确认不在仓库内时保留已保存的名字；只返回真的会变的名字。
+fn derived_space_labels(
+    workspace: &Workspace,
+    board: &GitBoard,
+    records: &BTreeMap<String, TerminalRecord>,
+) -> BTreeMap<String, String> {
+    let mut labels = BTreeMap::new();
+    for space in &workspace.spaces {
+        if space.custom_label {
+            continue;
+        }
+        let Some((pane, terminal)) = space.first_pane() else {
+            continue;
+        };
+        let label = match board.facts(pane) {
+            Some(facts) => naming::project_label(Some(&facts.repo_root), None),
+            None if board.no_repo(pane) => {
+                let cwd = records
+                    .get(terminal)
+                    .and_then(terminal_cwd)
+                    .or(space.cwd.as_deref());
+                naming::fallback_label(cwd)
+            }
+            None => continue,
+        };
+        if label != space.label {
+            labels.insert(space.id.clone(), label);
+        }
+    }
+    labels
 }
 
 /// `MOUSE_ALTERNATE_SCROLL` 的 DEC 模式号：alternate screen 上的滚轮转方向键。

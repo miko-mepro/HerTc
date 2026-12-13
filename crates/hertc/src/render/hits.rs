@@ -102,6 +102,9 @@ pub struct Hits {
     pub status: Option<Rect>,
     /// 侧栏 space 区的行组。
     pub sidebar_spaces: Vec<(Rect, String)>,
+    /// 当前 endpoint 中按侧栏显示顺序排列的 worktree 分组，含折叠的 space。
+    /// 每组记录父项数量，随后是父项和子项的 id。
+    pub sidebar_space_groups: Vec<(usize, Vec<String>)>,
     pub sidebar_endpoint_spaces: Vec<(Rect, ClientEndpointId, String)>,
     pub sidebar_machines: Vec<MachineHit>,
     pub sidebar_worktree_groups: Vec<(Rect, Option<ClientEndpointId>, WorktreeGroup)>,
@@ -285,6 +288,76 @@ impl Hits {
                 h: 1,
             },
         ))
+    }
+
+    /// 拖到行上时朝移动方向越过目标，拖到行间时保留该间隔。
+    /// 同组按单个 space 排序，跨组则移动整个分组，避免子项留在原位把分组拉回。
+    pub fn sidebar_space_drag_at(
+        &self,
+        source: &str,
+        x: u16,
+        y: u16,
+        spaces: &[Space],
+    ) -> Option<(Vec<String>, DropTarget, Rect)> {
+        let (gap, mut marker) = self.sidebar_space_drop_at(x, y, spaces)?;
+        let visible = &self.sidebar_spaces;
+        let from = visible.iter().position(|(_, id)| id == source)?;
+        let (anchor, after) = if let Some(to) = visible.iter().position(|(rect, _)| contains(*rect, x, y)) {
+            if from == to {
+                return None;
+            }
+            (&visible[to].1, to > from)
+        } else if y >= visible.last()?.0.y + visible.last()?.0.h {
+            (&visible.last()?.1, true)
+        } else if let DropTarget::Before(id) = &gap {
+            (id, false)
+        } else {
+            return None;
+        };
+        let group = |id: &str| self.sidebar_space_groups.iter()
+            .find(|(_, ids)| ids.iter().any(|s| s == id));
+        let source_group = group(source);
+        let same_group = source_group.is_some_and(|(_, ids)| ids.contains(anchor));
+        let target_group = group(anchor).filter(|_| !same_group).map(|(_, ids)| ids);
+        let mut moving = vec![source.to_owned()];
+        if let Some((parents, ids)) = source_group {
+            if same_group {
+                // 父项和子项的层级来自 Git 归属，只能在各自层级内换位。
+                let is_parent = |id: &str| ids[..*parents].iter().any(|s| s == id);
+                if is_parent(source) != is_parent(anchor) {
+                    return None;
+                }
+            } else {
+                moving.clone_from(ids);
+            }
+        }
+        if source == anchor {
+            return None;
+        }
+        // 分组在最早的成员处展开，保存顺序可能与显示顺序不同。
+        let mut rows = visible.iter().filter(|(_, id)| target_group.map_or(id == anchor, |ids| ids.contains(id)));
+        let edge = if after { rows.next_back()? } else { rows.next()? }.0;
+        let body = self.sidebar_spaces_viewport?.body;
+        marker.y = if after {
+            (edge.y + edge.h).min(body.y + body.h - 1)
+        } else {
+            edge.y.saturating_sub(1)
+        };
+        let id = if let Some(ids) = target_group {
+            // 旧顺序中可能夹着其他组。只跨过连续的目标成员，避免越过下一个分组。
+            let mut items = spaces.iter().filter(|s| !moving.contains(&s.id));
+            let first = items.find(|s| ids.contains(&s.id))?;
+            let edge = if after {
+                items.take_while(|s| ids.contains(&s.id)).last().unwrap_or(first)
+            } else {
+                first
+            };
+            &edge.id
+        } else {
+            anchor
+        };
+        let target = if after { DropTarget::After(id.clone()) } else { DropTarget::Before(id.clone()) };
+        Some((moving, target, marker))
     }
 
     /// 按可见行组的间隔求 space 在完整顺序中的落位及标线。

@@ -112,6 +112,11 @@ impl fmt::Display for ProbeError {
 impl std::error::Error for ProbeError {}
 
 impl ProbeError {
+    /// cwd 不在仓库内，或目标机器上没有 git：此时没有可用的仓库事实。
+    pub fn missing_repository(&self) -> bool {
+        matches!(self, Self::NotRepository | Self::NoGit)
+    }
+
     /// 是否值得在状态行提示：仓库之外的目录与空仓库是常态，不是故障。
     pub fn reportable(&self) -> bool {
         matches!(

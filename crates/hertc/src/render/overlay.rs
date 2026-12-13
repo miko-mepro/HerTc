@@ -6,7 +6,7 @@
 mod release_notes;
 mod worktree;
 
-use ratatui::buffer::Buffer;
+use ratatui::buffer::{Buffer, CellDiffOption};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::Span;
 
@@ -1208,11 +1208,20 @@ fn draw_help(
 }
 
 fn clear(buf: &mut Buffer, rect: Rect) {
+    if rect.w == 0 {
+        return;
+    }
     for y in rect.y..rect.y.saturating_add(rect.h) {
+        // 左边框可能落在双宽字符的尾格，首格也要清掉，否则 diff 会跳过边框。
+        if let Some(x) = rect.x.checked_sub(1)
+            && let Some(cell) = buf.cell_mut((x, y))
+            && matches!(cell.diff_option, CellDiffOption::ForcedWidth(width) if width.get() == 2)
+        {
+            cell.reset();
+        }
         for x in rect.x..rect.x.saturating_add(rect.w) {
             if let Some(cell) = buf.cell_mut((x, y)) {
                 cell.reset();
-                cell.set_symbol(" ");
             }
         }
     }
@@ -1220,14 +1229,12 @@ fn clear(buf: &mut Buffer, rect: Rect) {
 
 /// 与上游 panel 一致，覆盖字符和底色，清除浮层背后的 DIM。
 pub(super) fn fill_panel(buf: &mut Buffer, rect: Rect, theme: &crate::render::theme::Palette) {
-    let background = Style::default().bg(theme.panel_bg).remove_modifier(Modifier::DIM);
-    for y in rect.y..rect.y.saturating_add(rect.h) {
-        for x in rect.x..rect.x.saturating_add(rect.w) {
-            if let Some(cell) = buf.cell_mut((x, y)) {
-                cell.set_symbol(" ").set_style(background);
-            }
-        }
-    }
+    // 重置底层 pane 的列宽、尾格标记和样式，再绘制浮层。
+    clear(buf, rect);
+    buf.set_style(
+        ratatui::layout::Rect::new(rect.x, rect.y, rect.w, rect.h),
+        Style::default().bg(theme.panel_bg),
+    );
 }
 
 fn display_width(text: &str) -> usize {

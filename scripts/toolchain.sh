@@ -26,7 +26,7 @@ export ZIG
 PATH="$CARGO_HOME/bin:$zig_dir:$PATH"
 export PATH
 
-# Zig 的 atomic rename 在 fuseblk 卷上返回 EINVAL，构建产物放本地 ext4。
+# Zig 的 atomic rename 在 fuseblk（SyncData）上返回 EINVAL，构建产物放本地 ext4。
 CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/hertc-target}"
 export CARGO_TARGET_DIR
 mkdir -p "$CARGO_TARGET_DIR"

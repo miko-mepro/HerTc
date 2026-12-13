@@ -743,10 +743,16 @@ fn main() {
     pane.feed(&wide[1..]);
     let frame = pane.frame().expect("frame");
     let cell = &frame.rows.iter().find(|row| row.y == 0).unwrap().cells[0];
+    let before = pane_buffer(&mut pane, 20, 2);
+    pane.feed(b"\r\x1b[2K\x1b[7m \x1b[0m");
+    let after = pane_buffer(&mut pane, 20, 2);
     check(
         &mut failures,
-        "4.3 跨帧宽字符仍占两列",
-        cell.text == "你" && cell.wide == Wide::Wide,
+        "4.3 跨帧宽字符占两列，退格后反显光标旁的尾格也刷新",
+        cell.text == "你" && cell.wide == Wide::Wide
+            && before.diff(&after).iter().any(|(x, y, cell)| {
+                (*x, *y) == (1, 0) && cell.symbol() == " " && cell.bg == ratatui::style::Color::Reset
+            }),
     );
 
     // 4.4 侧栏、tab bar 与窄窗口

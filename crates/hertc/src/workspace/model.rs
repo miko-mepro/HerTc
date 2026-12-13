@@ -51,6 +51,9 @@ pub struct Space {
     pub order: u32,
     /// 显示名。
     pub label: String,
+    /// 是否由用户命名；假表示名字仍是自动名，随 space 内首个 pane 所在项目更新。
+    #[serde(default)]
+    pub custom_label: bool,
     /// 创建时的工作目录（绝对路径）；旧文档没有该字段时为空。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
@@ -205,6 +208,7 @@ impl Workspace {
                 id: "sp-1".to_string(),
                 order: 0,
                 label: "1".to_string(),
+                custom_label: false,
                 cwd: None,
                 worktree: None,
                 tabs: vec![Tab {
@@ -229,12 +233,21 @@ impl Workspace {
         }
     }
 
+    /// 一个 space、一个 tab、一个 pane 的默认结构，space 与 tab 用给定的 app 兼容 id。
+    pub fn with_terminal_in(terminal: &str, space: &str, tab: &str) -> Self {
+        let mut workspace = Self::with_terminal(terminal);
+        workspace.spaces[0].id = space.to_string();
+        workspace.spaces[0].tabs[0].id = tab.to_string();
+        workspace
+    }
+
     /// 把 adoptions 里的名字覆盖到同名 space/tab 上。
     pub fn apply_adoptions(&mut self) {
         let adoptions = &self.adoptions;
         for space in &mut self.spaces {
             if let Some(adoption) = adoptions.get(&space.id) {
                 space.label = adoption.name.clone();
+                space.custom_label = adoption.custom_label;
             }
             for tab in &mut space.tabs {
                 if let Some(adoption) = adoptions.get(&tab.id) {
@@ -456,6 +469,15 @@ impl Node {
     }
 }
 
+impl Space {
+    /// 树序里的第一个 pane 与它的终端地址；规则同 herdr app 的 `display_name_from`。
+    pub fn first_pane(&self) -> Option<(&str, &str)> {
+        let tab = self.tabs.first()?;
+        let pane = tab.tree.first_pane()?;
+        Some((pane, tab.tree.terminal(pane)?))
+    }
+}
+
 impl Tab {
     /// 本地自动编号随 tab 的顺序变化。旧 doc 可含显式文本，app 的名字由其 doc 提供。
     pub(super) fn set_order(&mut self, order: u32) {
@@ -469,11 +491,22 @@ impl Tab {
     }
 
     /// 原焦点仍在同一 tab 并引用同一终端时，沿用本地焦点。
+    /// 采纳把 pane id 换成 app 的块 id 时，按终端地址找回对应的新 pane。
     pub(super) fn preserve_focus(&mut self, local: &Tab) {
-        if let Some(terminal) = local.tree.terminal(&local.focus)
-            && self.tree.terminal(&local.focus) == Some(terminal)
-        {
+        let Some(terminal) = local.tree.terminal(&local.focus) else {
+            return;
+        };
+        if self.tree.terminal(&local.focus) == Some(terminal) {
             self.focus.clone_from(&local.focus);
+            return;
+        }
+        let mut panes = Vec::new();
+        self.tree.panes(&mut panes);
+        if let Some((pane, _)) = panes
+            .iter()
+            .find(|(_, address)| *address == terminal)
+        {
+            self.focus = (*pane).to_string();
         }
     }
 

@@ -8,7 +8,7 @@ use hertc_engine::{
     terminal::Terminals,
 };
 
-use crate::workspace::adopt::{self, AppStructure, Inventory, is_app_pane_id};
+use crate::workspace::adopt::{self, AppStructure, Inventory, is_app_block_id};
 use crate::workspace::model::{Leaf, Node, PaneEntry, Split, Tab, Workspace};
 use crate::workspace::ops::{OpError, Target};
 use crate::workspace::state::{self, Error, State};
@@ -425,7 +425,7 @@ pub(super) fn app_owns(app: &AppStructure, target: &Target) -> bool {
             }
         }
     }
-    !is_app_pane_id(pane)
+    !is_app_block_id(pane)
 }
 
 async fn check_ownership(docs: &Documents<'_>, target: &Target) -> Result<(), String> {

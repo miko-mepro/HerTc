@@ -200,6 +200,10 @@ impl Scroll {
         }
     }
 
+    pub fn worktree_collapsed(&self, endpoint: Option<ClientEndpointId>, group: WorktreeGroup) -> bool {
+        self.collapsed_worktrees.contains(&(endpoint, group))
+    }
+
     pub fn toggle_worktree(&mut self, endpoint: Option<ClientEndpointId>, group: WorktreeGroup) {
         let key = (endpoint, group);
         if !self.collapsed_worktrees.remove(&key) {
@@ -576,11 +580,11 @@ fn render_space_rows(
                     .and_then(|snapshot| snapshot.workspace.as_ref())
             };
             if let Some(workspace) = workspace {
-                rows.extend(space_rows(facts, workspace, current, Some(entry), scroll));
+                rows.extend(space_rows(facts, workspace, current, Some(entry), scroll, hits));
             }
         }
     } else {
-        rows.extend(space_rows(facts, facts.workspace, true, None, scroll));
+        rows.extend(space_rows(facts, facts.workspace, true, None, scroll, hits));
     }
     let reveal = if reveal {
         rows.iter()
@@ -712,20 +716,28 @@ fn render_space_rows(
     viewport
 }
 
+/// 侧栏和右键菜单共用同一份 checkout 归属。
+pub fn worktree_membership(space: &crate::workspace::model::Space, git: &GitBoard) -> Option<WorktreeSpaceMembership> {
+    space.worktree.clone().or_else(|| {
+        if let Some(facts) = git.space_facts(space) {
+            return Some(WorktreeSpaceMembership::from_facts(facts, git.space_place(space)?.machine));
+        }
+        let (place, facts) = git.worktree_facts(&space.id)?;
+        Some(WorktreeSpaceMembership::from_facts(facts, place.machine.clone()))
+    })
+}
+
 fn space_rows<'a>(
     facts: &SidebarFacts<'_>,
     workspace: &Workspace,
     current: bool,
     endpoint: Option<&'a EndpointState>,
     scroll: &Scroll,
+    hits: &mut Hits,
 ) -> Vec<SpaceRow<'a>> {
     let git = endpoint.map_or(facts.git, |entry| &entry.git);
-    let memberships: Vec<_> = workspace.spaces.iter().map(|space| {
-        space.worktree.clone().or_else(|| {
-            let (place, facts) = git.worktree_facts(&space.id)?;
-            Some(WorktreeSpaceMembership::from_facts(facts, place.machine.clone()))
-        })
-    }).collect();
+    let memberships: Vec<_> = workspace.spaces.iter()
+        .map(|space| worktree_membership(space, git)).collect();
     let mut groups = BTreeMap::<WorktreeGroup, (Vec<usize>, Vec<usize>)>::new();
     for (index, membership) in memberships.iter().enumerate() {
         if let Some(membership) = membership {
@@ -759,7 +771,13 @@ fn space_rows<'a>(
         if !emitted.insert(key.clone()) {
             continue;
         }
-        let collapsed = scroll.collapsed_worktrees.contains(&(endpoint.map(|entry| entry.id.clone()), key.clone()));
+        if current {
+            // 保留折叠或滚出 viewport 的成员，跨组拖动时按整个分组落位。
+            let ids = parents.iter().chain(children)
+                .map(|&i| workspace.spaces[i].id.clone()).collect();
+            hits.sidebar_space_groups.push((parents.len(), ids));
+        }
+        let collapsed = scroll.worktree_collapsed(endpoint.map(|entry| entry.id.clone()), key.clone());
         for &parent in parents {
             push(parent, Some((key.clone(), collapsed)), None, if collapsed { children } else { &[] });
         }
@@ -1544,7 +1562,11 @@ fn compose_line(
             }
             _ => {
                 let text = token.kind.text_value().unwrap_or("");
-                let truncated = truncate_width(text, budgets[index]);
+                let truncated = if matches!(token.kind, ResolvedKind::Workspace(_)) {
+                    crate::render::mobile::truncate_end(text, budgets[index])
+                } else {
+                    truncate_width(text, budgets[index])
+                };
                 push_span(
                     &mut spans,
                     truncated,
@@ -1651,7 +1673,12 @@ fn minimum_width(tokens: &[ResolvedToken], widths: &[usize], active: &[bool]) ->
     let content: usize = indices
         .iter()
         .map(|index| {
-            widths[*index] + usize::from(!tokens[*index].kind.fixed() && widths[*index] > 0)
+            // space 名可缩到一列，实际宽度由 allocate 按本帧剩余列数分配。
+            if matches!(tokens[*index].kind, ResolvedKind::Workspace(_)) {
+                widths[*index].min(1)
+            } else {
+                widths[*index] + usize::from(!tokens[*index].kind.fixed() && widths[*index] > 0)
+            }
         })
         .sum();
     content + separator_width(tokens, &indices)

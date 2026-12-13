@@ -127,9 +127,9 @@ impl HostCursorModeConfig {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Graphics {
     /// 不呈现图像，占位符单元格按空白显示。
-    #[default]
     Off,
     /// 用 kitty 图像协议呈现。
+    #[default]
     Kitty,
 }
 
@@ -401,7 +401,7 @@ pub struct Ui {
     pub sound: Sound,
     /// pane 里图像的呈现方式。
     pub graphics: Graphics,
-    /// 单元格像素尺寸；未设置时不出图。
+    /// 单元格像素尺寸。未设置时使用宿主提供的尺寸。
     pub graphics_cell_px: Option<(u32, u32)>,
     /// 侧栏行组成与 token 样式。
     pub sidebar: sidebar::SidebarConfig,
@@ -444,7 +444,7 @@ impl Default for Ui {
             copy_on_select: true,
             toast: Toast::default(),
             sound: Sound::default(),
-            graphics: Graphics::Off,
+            graphics: Graphics::default(),
             graphics_cell_px: None,
             sidebar: sidebar::SidebarConfig::default(),
             sidebar_start_collapsed: false,

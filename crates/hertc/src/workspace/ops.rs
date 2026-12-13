@@ -2,6 +2,8 @@
 //!
 //! 所有操作都在内存模型上立即生效，返回被移除的终端地址交给调用方终止。
 
+use std::collections::BTreeMap;
+
 use crate::workspace::model::{Dir, Leaf, Nav, Node, OverlayPaneState, Rect, Space, Split, Workspace};
 
 /// 结构操作失败。
@@ -163,12 +165,26 @@ impl Workspace {
     ) -> (String, String, String) {
         let space = self.next_id("sp");
         let tab = self.next_id("tab");
+        self.new_space_with(label, terminal, cwd, space, tab)
+    }
+
+    /// 以给定的 space/tab id 新建 space 并放入一个 tab 与 pane；
+    /// 用于普通创建时让 core 标签与本地结构共用同一组 app 兼容 id。
+    pub fn new_space_with(
+        &mut self,
+        label: &str,
+        terminal: &str,
+        cwd: Option<&str>,
+        space: String,
+        tab: String,
+    ) -> (String, String, String) {
         let pane = self.next_id("pane");
         let order = self.spaces.len() as u32;
         self.spaces.push(crate::workspace::model::Space {
             id: space.clone(),
             order,
             label: label.to_string(),
+            custom_label: false,
             cwd: cwd.map(str::to_string),
             worktree: None,
             tabs: vec![crate::workspace::model::Tab {
@@ -190,16 +206,36 @@ impl Workspace {
         (space, tab, pane)
     }
 
-    /// 重命名 space；空名不改变结构。
+    /// 重命名 space；空名不改变结构。提交的名字转为用户命名，不再随项目更新。
     pub fn rename_space(&mut self, space: &str, label: &str) -> Result<(), OpError> {
         let label = label.trim();
         if label.is_empty() {
             return Ok(());
         }
-        self.space_mut(space)
-            .ok_or_else(|| OpError::SpaceNotFound(space.to_string()))?
-            .label = label.to_string();
+        let target = self
+            .space_mut(space)
+            .ok_or_else(|| OpError::SpaceNotFound(space.to_string()))?;
+        target.label = label.to_string();
+        target.custom_label = true;
         Ok(())
+    }
+
+    /// 把派生的自动名写到未由用户命名的 space；返回是否有改动。
+    pub fn apply_space_labels(&mut self, labels: &BTreeMap<String, String>) -> bool {
+        let mut changed = false;
+        for space in &mut self.spaces {
+            if space.custom_label {
+                continue;
+            }
+            let Some(label) = labels.get(&space.id) else {
+                continue;
+            };
+            if !label.is_empty() && space.label != *label {
+                space.label.clone_from(label);
+                changed = true;
+            }
+        }
+        changed
     }
 
     /// 关闭 space，返回其全部终端地址。
@@ -250,7 +286,7 @@ impl Workspace {
 
     /// 以给定的自动名称在 space 中插入 tab；返回 `(tab, pane)`。
     pub fn new_tab(&mut self, space: &str, label: &str, terminal: &str) -> Result<(String, String), OpError> {
-        self.insert_tab(space, Some(label), false, terminal)
+        self.insert_tab(space, Some(label), false, terminal, None)
     }
 
     /// 在 space 中新建 tab，空名按当前 tab 数自动命名。
@@ -260,8 +296,19 @@ impl Workspace {
         label: Option<&str>,
         terminal: &str,
     ) -> Result<(String, String), OpError> {
+        self.new_tab_named_with_id(space, label, terminal, None)
+    }
+
+    /// 在 space 中新建 tab，可指定 app 兼容的 tab id；`id` 为空时用本地序号。
+    pub fn new_tab_named_with_id(
+        &mut self,
+        space: &str,
+        label: Option<&str>,
+        terminal: &str,
+        id: Option<&str>,
+    ) -> Result<(String, String), OpError> {
         let label = label.map(str::trim).filter(|label| !label.is_empty());
-        self.insert_tab(space, label, label.is_some(), terminal)
+        self.insert_tab(space, label, label.is_some(), terminal, id)
     }
 
     fn insert_tab(
@@ -270,11 +317,15 @@ impl Workspace {
         label: Option<&str>,
         custom_label: bool,
         terminal: &str,
+        id: Option<&str>,
     ) -> Result<(String, String), OpError> {
         if self.space(space).is_none() {
             return Err(OpError::SpaceNotFound(space.to_string()));
         }
-        let tab = self.next_id("tab");
+        let tab = match id {
+            Some(id) => id.to_string(),
+            None => self.next_id("tab"),
+        };
         let pane = self.next_id("pane");
         let target = self.space_mut(space).expect("space 已存在");
         let order = target.tabs.len() as u32;

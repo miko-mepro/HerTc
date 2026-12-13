@@ -3,6 +3,7 @@
 pub mod adopt;
 pub mod close;
 pub mod model;
+pub mod naming;
 pub mod ops;
 pub mod state;
 pub mod worktree;

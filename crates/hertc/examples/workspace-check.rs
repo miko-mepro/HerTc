@@ -5,6 +5,7 @@ use hertc::workspace::close::CloseRequest;
 use hertc::workspace::model::{
     Adoption, Dir, Leaf, Nav, Node, Rect, Space, Split, Tab, Workspace,
 };
+use hertc::workspace::naming;
 use hertc::workspace::ops::Target;
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -403,6 +404,27 @@ fn main() {
         "1.2 space 空名不改变结构",
         naming.space(&label_space).unwrap().label == "1",
     );
+    check(
+        &mut failures,
+        "1.2 space 自动名随派生结果更新",
+        naming.apply_space_labels(&BTreeMap::from([(
+            label_space.clone(),
+            "hertc".to_string(),
+        )])) && naming.space(&label_space).unwrap().label == "hertc"
+            && !naming.space(&label_space).unwrap().custom_label,
+    );
+    naming.rename_space(&label_space, "core").unwrap();
+    check(
+        &mut failures,
+        "1.2 命名过的 space 保留名字并停止跟随",
+        naming.space(&label_space).unwrap().label == "core"
+            && naming.space(&label_space).unwrap().custom_label
+            && !naming.apply_space_labels(&BTreeMap::from([(
+                label_space.clone(),
+                "hertc".to_string(),
+            )]))
+            && naming.space(&label_space).unwrap().label == "core",
+    );
     naming.rename_tab(&label_space, &label_tab, "1").unwrap();
     check(
         &mut failures,
@@ -538,6 +560,16 @@ fn main() {
         &mut failures,
         "1.4 空路径的 space 名为 workspace",
         fallback_space_label(Some("/")) == "workspace",
+    );
+    check(
+        &mut failures,
+        "1.4 仓库内的 space 名取仓库根目录名",
+        naming::project_label(Some("/srv/src/hertc"), Some("/srv/src/hertc/crates")) == "hertc",
+    );
+    check(
+        &mut failures,
+        "1.4 取不到仓库根目录名时退回目录名",
+        naming::project_label(None, Some("/srv/src/scratch")) == "scratch",
     );
 
     // 1.1 分割线枚举与比例查询
@@ -901,6 +933,7 @@ fn main() {
             id: "sp-b".to_string(),
             order: 1,
             label: "b".to_string(),
+            custom_label: false,
             cwd: None,
             worktree: None,
             tabs: vec![tab_ordered(
@@ -914,6 +947,7 @@ fn main() {
             id: "sp-a".to_string(),
             order: 0,
             label: "a".to_string(),
+            custom_label: false,
             cwd: None,
             worktree: None,
             tabs: vec![

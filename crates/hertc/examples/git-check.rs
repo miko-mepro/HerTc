@@ -226,7 +226,7 @@ fn main() {
 
     let remote = PanePlace {
         cwd: "/repo/one".into(),
-        machine: Some("box".into()),
+        machine: Some("omen".into()),
     };
     board.set_place("remote", Some(remote.clone()));
     board.request_now("remote", now);
@@ -295,18 +295,33 @@ fn main() {
             && board.next(now).is_none(),
     );
     let finished = board
-        .finish(&new, Err("非仓库".into()))
+        .finish(&new, Err(ProbeError::NotRepository))
         .expect("新 cwd 已匹配");
     check(
         &mut failures,
         "非仓库清空事实并记录原因",
-        finished.failure.as_deref() == Some("非仓库") && board.facts("a").is_none(),
+        finished.failure.as_deref() == Some("git：当前目录不在仓库内") && board.facts("a").is_none(),
+    );
+    check(
+        &mut failures,
+        "非仓库记入 no_repo",
+        board.no_repo("a"),
+    );
+
+    board.set_place("a", Some(place("/repo")));
+    board.request_now("a", now);
+    let again = board.next(now).expect("换回仓库");
+    board.finish(&again, Err(ProbeError::Call("超时".to_string())));
+    check(
+        &mut failures,
+        "调用失败不算非仓库",
+        !board.no_repo("a") && board.facts("a").is_none(),
     );
 
     board.set_place("a", Some(remote));
     board.request_now("a", now);
     let old = board.next(now).expect("重连前");
-    board.invalidate_machine("box");
+    board.invalidate_machine("omen");
     board.request_now("a", now);
     let new = board.next(now).expect("重连后");
     check(

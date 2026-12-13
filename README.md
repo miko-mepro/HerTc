@@ -88,7 +88,9 @@ hertc --session demo
 
 ![窄屏下的 switch 菜单列出 shop、website 和 notes，当前选中 shop。](assets/spaces.png)
 
-*窄屏下的项目切换菜单。每个项目名下方都能看到当前 tab。*
+当 terminal 宽度不超过 64 列时，点击顶部的 `switch`，或按 `Ctrl+B` 再按 `W`，就能打开图中的菜单。宽屏下，同一快捷键会在侧栏中选择 space。可以在 `[ui]` 中设置 `mobile_width_threshold` 调整切换宽度。
+
+在宽屏侧栏右键点击 Git 项目的 space，选择 `New worktree` 新建，或用 `Open worktree...` 打开已有 checkout。打开子项后，右键父行可用 `Collapse` 收起、`Expand` 展开。只有一个父项时，`Close group` 会关闭整组 space，保留磁盘上的 checkout。要删除 checkout，右键子项，选择 `Delete worktree checkout...` 并确认。
 
 ## 跟进 AI 助手
 
@@ -140,6 +142,8 @@ hertc --remote user@host --session demo
 **需要先写配置文件吗？**
 
 直接启动就能用。想自定义快捷键或侧栏时，可以编辑 `~/.config/herdr/config.toml`。hertc 与 herdr 共用这份配置，保存后会自动重新加载。
+
+hertc 默认使用 Kitty 图像协议显示图片。外层 terminal 需要支持该协议并提供单元格像素尺寸。如果无法获取尺寸，可以在 `[ui]` 中设置 `graphics_cell_px`（例如 `"10x20"`，请按实际尺寸填写）。要关闭图片显示，设置 `graphics = "off"`。
 
 **安装时提示 `hc` 版本过低怎么办？**
 

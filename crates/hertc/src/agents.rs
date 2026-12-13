@@ -49,22 +49,33 @@ impl EndpointDetection {
         board.reset_completion_baseline();
     }
 
+    /// 记录这一 pane 当前的目标；返回是否丢掉了旧代（调用方要重画）。
+    ///
+    /// 同一 terminal 的 `created_ms` 只从「未知」收敛到「已知」，已知一侧
+    /// 不回退：`observe_bytes` 拿来的是 attach 目标（可能还没看到 record），
+    /// `tick` 拿来的是 record 目标（已知）。两者必须收敛成同一个身份，
+    /// 否则逐条输出会把检测与 agent 行反复移除重建。
     fn track(
         &mut self,
         target: &AttachTarget,
         board: &mut AgentBoard,
     ) -> Result<bool, hc_vt::Error> {
         let mut changed = false;
-        if self.targets.get(&target.pane) != Some(target) {
-            if self.targets.get(&target.pane).is_some_and(|old| {
-                old.terminal != target.terminal || old.created_ms != target.created_ms
-            }) {
-                self.detection.remove(&target.pane);
-                changed = board.remove(&target.pane);
+        let pane = target.pane.clone();
+        let mut target = target.clone();
+        if let Some(old) = self.targets.get(&pane) {
+            if old.terminal != target.terminal || !old.lifetime_matches(target.created_ms) {
+                // 真实换代：终端地址变了，或两侧身份都已知且不同。
+                self.detection.remove(&pane);
+                changed = board.remove(&pane);
+            } else {
+                target.created_ms = old.created_ms.or(target.created_ms);
             }
-            self.targets.insert(target.pane.clone(), target.clone());
         }
-        self.detection.track(&target.pane)?;
+        if self.targets.get(&pane) != Some(&target) {
+            self.targets.insert(pane.clone(), target);
+        }
+        self.detection.track(&pane)?;
         Ok(changed)
     }
 }
@@ -144,9 +155,9 @@ impl Agents {
                 && target.tab == app.tab()
                 && target.is_current(app, &self.records)
                 && record.state == "live"
-                && Some(record.created_ms) == target.created_ms
+                && target.lifetime_matches(Some(record.created_ms))
                 && attachments.get(&target.terminal).is_some_and(|attach| {
-                    attach.ready && attach.target.as_ref() == target
+                    attach.ready && attach.target.same_target(target)
                 })
             {
                 changed |= entry.agents.acknowledge_presented(pane, record);
@@ -166,7 +177,12 @@ impl Agents {
         let Some(state) = self.endpoints.get_mut(&entry.id) else {
             return false;
         };
-        if state.generation != Some(generation) || state.pending.get(&target.pane) != Some(target) {
+        if state.generation != Some(generation)
+            || state
+                .pending
+                .get(&target.pane)
+                .is_none_or(|pending| !pending.same_target(target))
+        {
             return false;
         }
         state.pending.remove(&target.pane);
@@ -174,7 +190,10 @@ impl Agents {
             || entry
                 .connection()
                 .is_none_or(|connection| connection.client().is_closed())
-            || state.targets.get(&target.pane) != Some(target)
+            || state
+                .targets
+                .get(&target.pane)
+                .is_none_or(|stored| !stored.same_target(target))
             || state.detection.source(&target.pane) != Some(TextSource::Core)
         {
             return false;
@@ -190,7 +209,7 @@ impl Agents {
             || !snapshot.terminals.iter().any(|record| {
                 record.address == target.terminal
                     && record.state == "live"
-                    && Some(record.created_ms) == target.created_ms
+                    && target.lifetime_matches(Some(record.created_ms))
             })
         {
             return false;

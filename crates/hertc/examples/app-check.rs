@@ -609,6 +609,7 @@ async fn main() {
         id: app_space_id.clone(),
         order: structure.spaces.len() as u32,
         label: "app-origin".to_string(),
+        custom_label: true,
         cwd: None,
         worktree: None,
         tabs: vec![Tab {

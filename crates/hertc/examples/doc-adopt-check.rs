@@ -89,6 +89,7 @@ fn local_space(id: &str, order: u32, label: &str, cwd: Option<&str>, tabs: Vec<T
         id: id.to_string(),
         order,
         label: label.to_string(),
+        custom_label: false,
         cwd: cwd.map(str::to_string),
         worktree: None,
         tabs,
@@ -467,13 +468,18 @@ fn main() {
     );
 
     // 1.7 真实文档样本（doc.get herdr-app，version 579）。
-    let real = json!({"spaces":[{"folder":"/home/user","id":"spc0123456789abcdef0123456789abcdef","name":"","tabs":[{"id":"tba0123456789abcdef0123456789abcdef","name":"","root":{"children":[{"content":{"terminal":"t99"},"id":"pf00123456789abcdef0123456789abcdef","size":{"weight":1.0000001192092896},"type":"block"}],"id":"tba0123456789abcdef0123456789abcdef","type":"row"}}]}]});
-    let adoption = read(&real, &Inventory::from_addresses(["t99"]));
+    let real = json!({"spaces":[{"folder":"/home/user","id":"spc59cc8a14d60e0fe09bac29fce909bc1","name":"","tabs":[{"id":"tba8ccebf5a06d5aa5f4d0aba828a48a68","name":"","root":{"children":[{"content":{"terminal":"t13s"},"id":"pf0c9a3df1b9cf3fa0a1aee20026f4ec2","size":{"weight":1.0000001192092896},"type":"block"}],"id":"tba8ccebf5a06d5aa5f4d0aba828a48a68","type":"row"}}]}]});
+    let adoption = read(&real, &Inventory::from_addresses(["t13s"]));
+    let home_sample = "/home/user";
+    let home_matches = std::env::var("HOME")
+        .is_ok_and(|home| home.trim_end_matches('/') == home_sample);
     check(
         &mut failures,
-        "1.7 space label 取 folder basename",
+        "1.7 space label 取 folder 派生的名字（home 为 ~）",
         adoption.spaces.len() == 1
-            && adoption.spaces[0].label == "user"
+            && adoption.spaces[0].label
+                == if home_matches { "~" } else { "user" }
+            && !adoption.spaces[0].custom_label
             && adoption.spaces[0].cwd.as_deref() == Some("/home/user"),
     );
     check(
@@ -484,11 +490,11 @@ fn main() {
     );
     check(
         &mut failures,
-        "1.7 pane 引用 t99",
+        "1.7 pane 引用 t13s",
         panes(&adoption.spaces[0].tabs[0])
             == vec![(
-                "pf00123456789abcdef0123456789abcdef".to_string(),
-                "t99".to_string()
+                "pf0c9a3df1b9cf3fa0a1aee20026f4ec2".to_string(),
+                "t13s".to_string()
             )],
     );
     check(
@@ -500,13 +506,13 @@ fn main() {
             && adoption.first_reason.is_none(),
     );
     let applied = adoption
-        .apply(&Workspace::with_terminal("t99"))
+        .apply(&Workspace::with_terminal("t13s"))
         .expect("采纳覆盖本地默认结构");
     check(
         &mut failures,
         "1.7 采纳覆盖本地同终端 space",
         applied.spaces.len() == 1
-            && applied.spaces[0].id == "spc0123456789abcdef0123456789abcdef",
+            && applied.spaces[0].id == "spc59cc8a14d60e0fe09bac29fce909bc1",
     );
 
     println!("failures={failures}");
