@@ -1,52 +1,82 @@
-# hertc
+<a id="hertc"></a>
 
-**hertc 将 Herdr 团队开发的 [herdr](https://github.com/herdrdev/herdr) 原版终端界面（TUI）移植到了 [herdr-core](https://github.com/herdrdev/herdr-core) 上。**
+![hertc · 夜色中的桌面，一只猫望着分屏的 terminal](assets/cover.png)
 
-原版 herdr 的侧栏、分屏和快捷键在这里都能用。你可以把服务日志和测试结果并排放在一起，也可以切去另一个项目，等 AI 编程助手需要你回复时再跳回来。
+<p align="center"><strong>一个终端界面，管理多个项目、Git worktree 和 AI 编程助手。</strong></p>
 
-[安装](#安装) · [第一次使用](#第一次使用) · [管理多个项目](#同时处理多个项目) · [跟进 AI 助手](#跟进-ai-助手) · [快捷键](#常用快捷键)
+<p align="center">
+  <a href="https://github.com/miko-mepro/HerTc/releases/latest"><img alt="最新发布版本" src="https://img.shields.io/github/v/release/miko-mepro/HerTc?label=release&color=4776b4"></a>
+  <a href="https://github.com/miko-mepro/HerTc/actions/workflows/ci.yml"><img alt="public 分支构建状态" src="https://github.com/miko-mepro/HerTc/actions/workflows/ci.yml/badge.svg?branch=public"></a>
+</p>
 
-![hertc 分屏示意图。侧栏列出三个项目，左侧显示本地服务的请求日志，右侧显示测试结果。](assets/hertc.png)
+<p align="center">
+  <a href="#安装">安装</a> · <a href="#第一次使用">快速上手</a> · <a href="#管理多个项目">多项目</a> · <a href="#跟进-ai-助手">AI 助手</a> · <a href="#常用快捷键">快捷键</a> · <a href="#个性化设置">配置</a> · <a href="#常见问题">常见问题</a>
+</p>
 
-*本文配图基于 hertc 界面制作，项目名、命令输出和通知均为示例。*
+**hertc** 将 [herdr](https://github.com/herdrdev/herdr) 的终端界面（TUI）移植到 [herdr-core](https://github.com/herdrdev/herdr-core)。hertc 负责侧栏、分屏和键盘交互，herdr-core（命令为 `hc`）在后台运行 terminal。离开界面后，只要后台服务和任务还在运行，你就能重新连接，继续工作。
+
+| 想做什么 | 从这里开始 |
+| --- | --- |
+| 一边看服务日志，一边跑测试 | [搭建双栏布局](#第一次使用) |
+| 同时处理两个分支，保留手头的修改 | [在侧栏管理 Git worktree](#在侧栏管理-git-worktree) |
+| 找出哪个助手在等你回复 | [用 Navigator 筛选任务](#跟进-ai-助手) |
+| 从大量输出中找到并复制报错 | [搜索与复制](#搜索与复制) |
+| 从本机接回服务器上的任务 | [连接远端机器](#连接远端机器) |
 
 ## 安装
 
-选择系统对应的命令。安装器会自动识别架构，下载程序并校验 SHA-256。以后重新运行同一条命令就能升级。
-
-| 系统 | 支持的处理器 | 默认安装目录 |
-| --- | --- | --- |
-| Linux | x86_64、ARM64 | `~/.local/bin` |
-| macOS | Intel、Apple 芯片 | `~/.local/bin` |
-| Windows | x64 | `%LOCALAPPDATA%\Programs\hertc` |
+选一条适合你系统的命令。安装器会自动识别架构，在替换程序前校验 SHA-256。**升级时重新运行同一条命令即可。**
 
 ### Linux 和 macOS
+
+支持 Linux x86_64、Linux ARM64、Intel Mac 和 Apple 芯片 Mac。默认安装到 `~/.local/bin`。
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/miko-mepro/HerTc/HEAD/distribution/install.sh | sh
 ```
 
-如果提示找不到 `hc` 或 `hertc`，在当前终端运行 `export PATH="$HOME/.local/bin:$PATH"`。
-
 ### Windows
 
-打开 Windows Terminal，在 PowerShell 中运行以下命令。升级前先退出正在运行的 hertc。
+支持 Windows x64。在 Windows Terminal 中打开 PowerShell，运行以下命令。升级前请先退出 hertc。
 
 ```powershell
 irm https://raw.githubusercontent.com/miko-mepro/HerTc/HEAD/distribution/install.ps1 | iex
 ```
 
-安装后可以在当前窗口使用 `hertc`。要在新窗口中使用，请将 `%LOCALAPPDATA%\Programs\hertc` 加入用户的 Path。部分命令需要 `sh`，可以安装 [Git for Windows](https://gitforwindows.org/) 并确保 PowerShell 中能找到 `sh.exe`。
+默认安装到 `%LOCALAPPDATA%\Programs\hertc`。要在新窗口里使用，请将该目录加入用户的 `Path`。部分命令需要 `sh.exe`，可通过 [Git for Windows](https://gitforwindows.org/) 安装。
 
 ### 检查安装
 
-运行 `hertc --version` 和 `hc --version`，应该能分别看到两个程序的版本。hertc 使用 herdr-core（命令为 `hc`）在后台运行终端。如果系统里没有 `hc`，安装脚本会调用官方安装器一并安装。
+```sh
+hertc --version
+hc --version
+```
 
-[查看 Shell 安装脚本](distribution/install.sh) · [查看 PowerShell 安装脚本](distribution/install.ps1) · [手动下载与校验](distribution/latest.json)
+两条命令都应显示版本号。hertc 需要 `hc` 0.1.23 或更高版本。缺少 `hc` 时，安装脚本会调用 herdr-core 官方安装器。已有版本过低时，先运行 `hc update`，再重试安装。
+
+<details>
+<summary><strong>指定安装目录、固定版本或手动校验</strong></summary>
+
+两个安装脚本都支持 `HERDC_INSTALL_DIR` 和 `HERDC_VERSION`。例如，在 Linux 或 macOS 上将 0.1.9 安装到 `~/bin`，可以运行以下命令。
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/miko-mepro/HerTc/HEAD/distribution/install.sh \
+  | HERDC_INSTALL_DIR="$HOME/bin" HERDC_VERSION=0.1.9 sh
+```
+
+手动下载时，打开[发行清单](https://github.com/miko-mepro/HerTc/blob/public/distribution/latest.json)，在 `assets` 中找到对应平台的 `url` 和 `sha256`。旧版本的文件和校验值在 `releases` 中。
+
+[查看 Shell 脚本](distribution/install.sh) · [查看 PowerShell 脚本](distribution/install.ps1) · [查看更新说明](https://github.com/miko-mepro/HerTc/releases)
+
+</details>
 
 ## 第一次使用
 
-进入项目目录，启动一个名为 `demo` 的 session，然后打开 hertc。
+![hertc 中的 shop 项目。左侧列出三个 space，当前 tab 左边显示服务日志，右边显示测试结果。](assets/hertc.png)
+
+<p align="center"><sub>在 shop 中并排查看服务日志和测试结果。切到 website 时，服务仍会继续运行。</sub></p>
+
+进入项目目录，启动一个名为 `demo` 的 session，再用 hertc 连接它。
 
 **Linux 和 macOS**
 
@@ -63,94 +93,180 @@ hc server start
 hertc --session demo
 ```
 
-跟着首次启动的提示进入终端，就可以像平时一样输入命令了。试试搭出上图的布局。
+按首次启动提示进入 terminal。接下来用一个提供 `dev` 和 `test` 脚本的 Node.js 项目演示。其他项目可以换成自己的启动和测试命令。
 
-1. **启动服务。** 在当前终端运行项目的启动命令，例如 `npm run dev`。
-2. **左右分屏。** 按下 <kbd>Ctrl</kbd> + <kbd>B</kbd>，松开后再按 <kbd>V</kbd>。每个独立的终端区域叫一个 **pane**。
-3. **运行测试。** 在右边的 pane 输入测试命令，例如 `npm test`。左边的服务会继续输出日志。
-4. **放大查看。** 先按 `Ctrl+B`，再按 `Z`，就能放大当前 pane。重复一次恢复分屏。
+> [!TIP]
+> 默认前缀键是 <kbd>Ctrl</kbd> + <kbd>B</kbd>。看到 `Ctrl+B` → `v` 时，先同时按下 Ctrl 和 B，松开后再按 v。按 `Esc` 可以取消。
 
-### 离开，稍后回来
+1. 在当前 pane 运行 `npm run dev`，等服务启动。
+2. 按 `Ctrl+B` → `v` 左右分屏。左边继续显示服务日志，在右边运行 `npm test`。
+3. 按 `Ctrl+B` → `z` 放大当前 pane，查看完整的报错。再按一次同样的组合键恢复分屏。
+4. 按 `Ctrl+B` → `Tab` 切回服务日志，对照刚才的请求和测试结果。
 
-先按 `Ctrl+B`，再按 `Q`，就能退出 hertc 并保留运行中的命令。只要后台的 `hc` 服务还在运行，重新打开终端后执行下面这一行就能回来。
+### 离开并重新连接
+
+按 `Ctrl+B` → `q` 离开界面（detach），保留运行中的任务。稍后打开一个新窗口，直接连接同一个 session。
 
 ```sh
 hertc --session demo
 ```
 
-## 同时处理多个项目
+如果只想暂时离开，请按 `Ctrl+B` → `q`。`Ctrl+B` → `x` 会关闭当前 pane。
 
-假设你正在调试商店的结账流程，临时要去改官网。你可以把商店的服务和测试留在原处，切到官网工作，回来时依然能看到刚才的输出。
+### 连接远端机器
 
-1. **一个项目用一个 space。** 先按 `Ctrl+B`，再按 `Shift+N` 新建 space。给商店和官网分别取名 `shop` 和 `website`，从侧栏就能切换。项目使用 Git 时，侧栏还会显示当前分支。
-2. **同一项目里的不同任务用 tab 分开。** 在 `shop` 里，保留第一个 tab 看服务和测试。按 `Ctrl+B`，再按 `C` 新建一个 tab 做代码审查。用 `Ctrl+B` 后接 `Shift+T` 把它命名为 `review`。
-3. **需要对照的内容放在同一个 tab。** 比如左边运行 `git diff`，右边让 AI 助手解释改动。用 `Ctrl+B` 后接 `Tab` 在两个 pane 之间切换。
-
-![窄屏下的 switch 菜单列出 shop、website 和 notes，当前选中 shop。](assets/spaces.png)
-
-当 terminal 宽度不超过 64 列时，点击顶部的 `switch`，或按 `Ctrl+B` 再按 `W`，就能打开图中的菜单。宽屏下，同一快捷键会在侧栏中选择 space。可以在 `[ui]` 中设置 `mobile_width_threshold` 调整切换宽度。
-
-在宽屏侧栏右键点击 Git 项目的 space，选择 `New worktree` 新建，或用 `Open worktree...` 打开已有 checkout。打开子项后，右键父行可用 `Collapse` 收起、`Expand` 展开。只有一个父项时，`Close group` 会关闭整组 space，保留磁盘上的 checkout。要删除 checkout，右键子项，选择 `Delete worktree checkout...` 并确认。
-
-## 跟进 AI 助手
-
-让 Codex 在 `shop` 里审查改动时，你可以继续在 `website` 里工作。侧栏的 **agents** 会列出 hertc 识别到的助手和它们的状态。
-
-![Codex 通知示例，shop 项目里的 review tab 需要你处理。](assets/notification.png)
-
-看到 `codex needs attention` 时，通知下方会标出任务所在的位置。趁通知还在屏幕上，按 `Ctrl+B`，再按 `O`，就能直接跳到对应的 pane。
-
-**错过了通知？** 按 `Ctrl+B`，再按 `G` 打开 Navigator。按 `B` 只看等待你处理的任务，按 `W` 查看仍在工作的助手，按 `A` 恢复全部。也可以按 `/` 搜索项目或 pane，按回车跳转。
-
-## 选择主题和提醒方式
-
-按 `Ctrl+B`，再按 `S` 打开设置。用上下键选择主题，按回车应用。喜欢浅色背景可以试试 `catppuccin-latte`，偏爱深色可以试试 `tokyo-night`。
-
-<img src="assets/theme.png" width="680" alt="hertc 的主题选择界面，当前使用 catppuccin，可切换到浅色或深色主题。">
-
-在设置里按 `Tab` 切换到其他页面。想安静地工作，可以在 `sound` 里关闭提示音，再到 `toasts` 调整屏幕上的通知。要为 AI 助手启用集成，打开 `integrations`，按提示安装后重新启动对应的助手。
-
-## 常用快捷键
-
-默认先按 `Ctrl+B`，松开后再按表中的键。按 `Esc` 可以取消。
-
-| 想做什么 | 接着按 |
-| --- | --- |
-| 左右分屏 / 上下分屏 | `V` / `-` |
-| 切换到下一个 pane | `Tab` |
-| 放大当前 pane / 恢复布局 | `Z` |
-| 调整分屏大小 | `R`，再按方向键，按回车完成 |
-| 展开或收起侧栏 | `B` |
-| 新建 tab / 切到第一个 tab | `C` / `1` |
-| 新建 space | `Shift+N` |
-| 打开 Navigator 搜索和切换 | `G` |
-| 跳到当前通知对应的 pane | `O` |
-| 打开设置，选择主题 | `S` |
-| 查看快捷键帮助 | `?` |
-| 离开并保留 session | `Q` |
-
-## 常见问题
-
-**可以连接远端机器吗？**
-
-可以。如果能通过 SSH 登录远端机器，并且远端已经启动了名为 `demo` 的 `hc` session，把下面的 `user@host` 换成你的 SSH 登录地址即可。
+如果任务跑在另一台机器上，先确认你能通过 SSH 登录，并且远端已经启动了对应的 `hc` session。将 `user@host` 和 `demo` 换成实际地址和 session 名称，在本机运行以下命令。
 
 ```sh
 hertc --remote user@host --session demo
 ```
 
-**需要先写配置文件吗？**
+`--remote` 需要与 `--session` 一起使用。声音和桌面通知会在运行 hertc 的本机发出。
 
-直接启动就能用。想自定义快捷键或侧栏时，可以编辑 `~/.config/herdr/config.toml`。hertc 与 herdr 共用这份配置，保存后会自动重新加载。
+## 管理多个项目
 
-hertc 默认使用 Kitty 图像协议显示图片。外层 terminal 需要支持该协议并提供单元格像素尺寸。如果无法获取尺寸，可以在 `[ui]` 中设置 `graphics_cell_px`（例如 `"10x20"`，请按实际尺寸填写）。要关闭图片显示，设置 `graphics = "off"`。
+假设你在调试 `shop` 的结账流程，同时要维护 `website`。可以按项目、任务和需要同时看到的输出安排界面。
 
-**安装时提示 `hc` 版本过低怎么办？**
+| 层级 | 怎么用 | 示例 |
+| --- | --- | --- |
+| **space** | 在侧栏按项目分组 | `shop` 和 `website` 各占一个 space |
+| **tab** | 在同一项目中切换任务 | `preview` 看运行结果，`review` 做代码审查 |
+| **pane** | 在同一个 tab 中并排操作 | 左边运行 `git diff`，右边让助手审查改动 |
 
-先运行 `hc update`，再重新执行安装命令。
+按 `Ctrl+B` → `Shift+N` 新建 space。回到 `shop` 后，按 `Ctrl+B` → `c` 新建 tab，再按 `Ctrl+B` → `Shift+T` 将它命名为 `review`。
+
+在侧栏中可以上下拖动 space 调整顺序。项目名太长时，拖动侧栏边缘加宽，名称会随可用宽度重新显示。
+
+### 在侧栏管理 Git worktree
+
+想临时修一个紧急问题，又想保留当前目录里的修改？在宽屏侧栏右键点击 Git 项目的 space，选择 **New worktree**，为另一个分支准备独立目录。已有 checkout 时，选择 **Open worktree...** 打开它。
+
+| 右键位置 | 菜单项 | 效果 |
+| --- | --- | --- |
+| 父行 | **Collapse** / **Expand** | 收起或展开该组 worktree |
+| 父行 | **Close group** | 只有一个父项时可用，关闭整组 space，保留磁盘上的 checkout |
+| 子项 | **Delete worktree checkout...** | 确认后删除磁盘上的 checkout |
+
+> [!WARNING]
+> 如果只是想让侧栏更简洁，选 **Collapse**。删除 checkout 前，请先检查该目录里有没有需要保留的修改。
+
+### 在窄屏上切换项目
+
+<p align="center"><img src="assets/spaces.png" width="508" alt="switch 菜单列出 shop、website 和 notes，shop 下方标有当前 tab preview。"></p>
+
+默认宽度不超过 64 列时，点击顶部的 **switch**，或按 `Ctrl+B` → `w` 打开切换菜单。每个项目名下方会显示当前 tab。宽屏下，同一快捷键会在侧栏中选择 space。
+
+## 跟进 AI 助手
+
+让 Codex 在 `shop` 的 `review` 里审查改动，然后切到 `website`。侧栏的 **agents** 会列出识别到的助手及其状态。
+
+<p align="center"><img src="assets/notification.png" width="348" alt="codex needs attention，位置为 shop · review · 1。"></p>
+
+看到 `codex needs attention` 时，第二行告诉你任务在哪个 space、tab 和 pane。趁通知还在，按 `Ctrl+B` → `o` 就能直接跳过去。
+
+**错过了通知？** 按 `Ctrl+B` → `g` 打开 **Navigator**，按 `b` 只看等待处理的任务，选中目标后按 `Enter`。以下按键在 Navigator 内直接使用。
+
+| 按键 | 显示内容 |
+| --- | --- |
+| `/` | 输入项目名、Git 分支或 pane 名称搜索 |
+| `b` / `w` | 等待处理（blocked）或正在工作（working） |
+| `i` / `d` | 空闲（idle）或已完成（done） |
+| `a` | 清除搜索和筛选，显示全部 |
+
+<details>
+<summary><strong>为助手启用集成 · 17 个内置选项</strong></summary>
+
+按 `Ctrl+B` → `s` 打开设置，用 `Tab` 切到 **integrations**。选择需要的助手，按界面提示安装集成，再重新启动对应的助手。
+
+内置集成标识包括 `claude`、`codex`、`copilot`、`cursor`、`opencode`、`pi`、`omp`、`devin`、`droid`、`kimi`、`kilo`、`hermes`、`qodercli`、`qwen`、`mastracode`、`antigravity-cli` 和 `grok`。
+
+</details>
+
+## 搜索与复制
+
+日志滚出屏幕后，按 `Ctrl+B` → `[` 进入 **copy mode**。例如，要复制包含 `ERROR` 的一整行，可以这样操作。
+
+1. 按 `/`，输入 `ERROR`，按 `Enter` 确认搜索。
+2. 在目标行按 `Shift+V` 选中整行。只想选一部分时，按 `v` 开始选择，再移动光标。
+3. 按 `y` 复制并退出。要放弃选择，按 `Esc` 清除选区，再按 `q` 退出。
+
+默认也可以用鼠标拖选，松开后自动复制。剪贴板写入使用 OSC 52，需要外层 terminal 支持并允许该操作。
+
+## 常用快捷键
+
+先按 <kbd>Ctrl</kbd> + <kbd>B</kbd>，松开后再按表中的键。按 `Ctrl+B` → `?` 打开帮助，按 `/` 查找操作。
+
+| 范围 | 操作 | 前缀之后按 |
+| --- | --- | --- |
+| space | 新建 / 重命名 / 切换 | `Shift+N` / `Shift+W` / `w` |
+| worktree | 新建 | `Shift+G` |
+| tab | 新建 / 重命名 | `c` / `Shift+T` |
+| tab | 上一个 / 下一个 / 按序号切换 | `p` / `n` / `1` 至 `9` |
+| pane | 左右分屏 / 上下分屏 | `v` / `-` |
+| pane | 焦点向左、下、上、右移动 | `h` / `j` / `k` / `l` |
+| pane | 下一个 / 上一个 | `Tab` / `Shift+Tab` |
+| pane | 放大或恢复 / 调整大小 | `z` / `r` 后按方向键，回车完成 |
+| pane | 重命名 / 关闭 | `Shift+P` / `x` |
+| 输出 | 进入 copy mode / 用编辑器打开历史输出 | `[` / `e` |
+| 导航 | 展开或收起侧栏 / 打开 Navigator | `b` / `g` |
+| 通知 | 跳到通知对应的 pane | `o` |
+| 设置 | 打开设置 / 重新加载配置 | `s` / `Shift+R` |
+| session | 离开并保留任务 | `q` |
+
+## 个性化设置
+
+按 `Ctrl+B` → `s` 打开设置。用上下键选择主题，按 `Enter` 应用。按 `Tab` 切换页面，可以调整状态标记、声音、通知和助手集成。
+
+<p align="center"><img src="assets/theme.png" width="680" alt="设置中的 theme 页面，当前选择 catppuccin，顶部还有 indicators、sound、toasts 和 integrations。"></p>
+
+### 自定义选区颜色和快捷键
+
+hertc 和 herdr 共用 `~/.config/herdr/config.toml`。设置了 `XDG_CONFIG_HOME` 时，路径为 `$XDG_CONFIG_HOME/herdr/config.toml`。保存后 hertc 会自动重新加载。
+
+下面的示例使用 `tokyo-night` 主题，将选区底色改成灰色，关闭鼠标拖选后的自动复制，并为打开已有 worktree 设置快捷键。已有同名配置段时，只需合并其中的键。
+
+```toml
+[theme]
+name = "tokyo-night"
+auto_switch = false
+
+[theme.custom]
+selection_bg = "#606063"
+
+[ui]
+copy_on_select = false
+mobile_width_threshold = 64
+
+[keys]
+open_worktree = "prefix+shift+o"
+```
+
+`selection_bg` 也会影响侧栏导航时的选中行。关闭自动复制后，仍可在 copy mode 中按 `y` 复制。示例中的 `prefix+shift+o` 对应 `Ctrl+B` → `Shift+O`。
+
+## 常见问题
+
+### 安装成功后找不到 hertc 或 hc
+
+在 Linux 或 macOS 的当前窗口运行以下命令。如果有效，将它加入 shell 启动配置，让新窗口也能找到程序。
+
+```sh
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+在 Windows 上，检查用户 `Path` 是否包含实际安装目录，然后重新打开 PowerShell。默认目录分别是 `%LOCALAPPDATA%\Programs\hertc` 和 `%LOCALAPPDATA%\Programs\herdr-core`。
+
+### 为什么图片没有显示
+
+hertc 默认使用 Kitty 图像协议。先确认外层 terminal 支持该协议。如果无法获取单元格像素尺寸，在 `[ui]` 中加入 `graphics_cell_px = "10x20"`，将示例值换成实际的宽和高。要关闭图片显示，设置 `graphics = "off"`。
+
+### 如何查看本次更新
+
+从全局菜单打开 **what's new** 查看安装器保存的更新说明。也可以浏览 [GitHub Releases](https://github.com/miko-mepro/HerTc/releases)。
 
 ## 致谢与许可
 
-原版 [herdr](https://github.com/herdrdev/herdr) 的界面设计与交互来自 Herdr 团队。感谢他们的开源工作，让这次移植成为可能。
+感谢 Herdr 团队开源 [herdr](https://github.com/herdrdev/herdr) 和 [herdr-core](https://github.com/herdrdev/herdr-core)。hertc 沿用了 herdr 的界面设计与交互，以及 hc-tui 的部分代码。
 
-hertc 也沿用了 hc-tui 的部分代码。组件来源与许可见 [hc-tui](crates/hertc/NOTICE.hc-tui)、[hc-proto](crates/hc-proto/NOTICE) 和 [hc-vt](crates/hc-vt/NOTICE)。
+组件来源与许可见 [hc-tui](crates/hertc/NOTICE.hc-tui)、[hc-proto](crates/hc-proto/NOTICE) 和 [hc-vt](crates/hc-vt/NOTICE)。本文配图基于 hertc 界面制作，项目名、命令输出和通知均为示例。
+
+<p align="center"><a href="#hertc">回到顶部 ↑</a></p>
