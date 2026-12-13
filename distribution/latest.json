@@ -1,0 +1,15 @@
+{
+  "version": "0.1.0",
+  "core_min_version": "0.1.23",
+  "core_protocol": 1,
+  "notes": "### hertc 0.1.0\n\n首个发行版。此前只能自己装 Rust 与 Zig 从源码构建。\n\n- 一条命令安装：`curl -fsSL https://raw.githubusercontent.com/miko-mepro/HerTc/HEAD/distribution/install.sh | sh`\n- 资产是单个静态可执行文件 `hertc-linux-x86_64`（`x86_64-unknown-linux-musl`，无动态依赖、无压缩包）\n- 装到 `~/.local/bin/hertc`，已存在即原地升级；`HERDC_INSTALL_DIR` 改目录，`HERDC_VERSION` 装指定版本\n- 安装前检查 herdr-core：`hc` 缺失时执行官方安装脚本，`hc --version` 低于 0.1.23 时提示 `hc update` 并不安装\n- 新增 `hertc --version`；`hertc -h` 的用法行补上 `--version`\n- 安装或升级后把 release notes 与公告写到 `$XDG_STATE_HOME/hertc/`，TUI 直接读取，不联网\n- 版本从 `0.0.0` 提到 `0.1.0`，release profile 开 `lto = \"thin\"` 与 `strip = true`",
+  "announcement": null,
+  "assets": {},
+  "releases": {
+    "0.1.0": {
+      "version": "0.1.0",
+      "notes": "### hertc 0.1.0\n\n首个发行版。此前只能自己装 Rust 与 Zig 从源码构建。\n\n- 一条命令安装：`curl -fsSL https://raw.githubusercontent.com/miko-mepro/HerTc/HEAD/distribution/install.sh | sh`\n- 资产是单个静态可执行文件 `hertc-linux-x86_64`（`x86_64-unknown-linux-musl`，无动态依赖、无压缩包）\n- 装到 `~/.local/bin/hertc`，已存在即原地升级；`HERDC_INSTALL_DIR` 改目录，`HERDC_VERSION` 装指定版本\n- 安装前检查 herdr-core：`hc` 缺失时执行官方安装脚本，`hc --version` 低于 0.1.23 时提示 `hc update` 并不安装\n- 新增 `hertc --version`；`hertc -h` 的用法行补上 `--version`\n- 安装或升级后把 release notes 与公告写到 `$XDG_STATE_HOME/hertc/`，TUI 直接读取，不联网\n- 版本从 `0.0.0` 提到 `0.1.0`，release profile 开 `lto = \"thin\"` 与 `strip = true`",
+      "assets": {}
+    }
+  }
+}

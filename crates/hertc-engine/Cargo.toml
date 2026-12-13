@@ -1,0 +1,16 @@
+[package]
+name = "hertc-engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64.workspace = true
+hc-proto.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+# 示例用 #[tokio::main] 的默认多线程运行时。
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }

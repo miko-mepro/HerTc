@@ -1,0 +1,13 @@
+[package]
+name = "hc-vt"
+version = "0.1.3"
+edition.workspace = true
+license = "Apache-2.0"
+description = "Safe VT adapter over pinned libghostty-vt (vendor/ghostty)"
+links = "ghostty-vt"
+
+[dependencies]
+png.workspace = true
+
+[dev-dependencies]
+base64.workspace = true

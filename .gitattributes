@@ -1,0 +1,5 @@
+*.sh text eol=lf
+.zig-version text eol=lf
+crates/hertc/src/integration/assets/** text eol=lf
+distribution/*.json text eol=lf
+distribution/hertc-linux-x86_64 binary -text

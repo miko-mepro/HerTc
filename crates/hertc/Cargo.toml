@@ -1,0 +1,32 @@
+[package]
+name = "hertc"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+name = "hertc"
+path = "src/lib.rs"
+
+[[bin]]
+name = "hertc"
+path = "src/main.rs"
+
+[dependencies]
+base64.workspace = true
+hertc-agent = { path = "../hertc-agent" }
+hertc-engine = { path = "../hertc-engine" }
+hc-proto.workspace = true
+hc-vt.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+ratatui = { version = "0.30.2", features = ["unstable-rendered-line-info"] }
+crossterm = "0.29.0"
+signal-hook = "0.3.18"
+toml.workspace = true
+unicode-segmentation = "1"
+unicode-width = "0.2"
+time = { version = "0.3.55", default-features = false, features = ["std", "formatting", "parsing", "alloc"] }
+libc.workspace = true

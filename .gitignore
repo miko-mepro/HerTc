@@ -1,0 +1,7 @@
+herdrsource/
+.tools/
+target/
+.tmp/
+.agents/
+.claude/
+.memory/.hook-sweep/
