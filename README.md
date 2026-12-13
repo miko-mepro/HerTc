@@ -263,6 +263,10 @@ hertc 默认使用 Kitty 图像协议。先确认外层 terminal 支持该协议
 
 从全局菜单打开 **what's new** 查看安装器保存的更新说明。也可以浏览 [GitHub Releases](https://github.com/miko-mepro/HerTc/releases)。
 
+## 社区
+
+感谢 [LINUX DO](https://linux.do/) 社区。
+
 ## 致谢与许可
 
 感谢 Herdr 团队开源 [herdr](https://github.com/herdrdev/herdr) 和 [herdr-core](https://github.com/herdrdev/herdr-core)。hertc 沿用了 herdr 的界面设计与交互，以及 hc-tui 的部分代码。
