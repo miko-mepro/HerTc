@@ -1,27 +1,64 @@
 {
-  "version": "0.1.0",
+  "version": "0.1.1",
   "core_min_version": "0.1.23",
   "core_protocol": 1,
-  "notes": "### hertc 0.1.0\n\n首个发行版。此前只能自己装 Rust 与 Zig 从源码构建。\n\n- 一条命令安装：`curl -fsSL https://raw.githubusercontent.com/miko-mepro/HerTc/HEAD/distribution/install.sh | sh`\n- 资产是单个静态可执行文件 `hertc-linux-x86_64`（`x86_64-unknown-linux-musl`，无动态依赖、无压缩包）\n- 装到 `~/.local/bin/hertc`，已存在即原地升级；`HERDC_INSTALL_DIR` 改目录，`HERDC_VERSION` 装指定版本\n- 安装前检查 herdr-core：`hc` 缺失时执行官方安装脚本，`hc --version` 低于 0.1.23 时提示 `hc update` 并不安装\n- 新增 `hertc --version`；`hertc -h` 的用法行补上 `--version`\n- 安装或升级后把 release notes 与公告写到 `$XDG_STATE_HOME/hertc/`，TUI 直接读取，不联网\n- 版本从 `0.0.0` 提到 `0.1.0`，release profile 开 `lto = \"thin\"` 与 `strip = true`",
-  "announcement": {
-    "version": "0.1.0",
-    "id": "v010",
-    "title": "hertc 0.1.0 发布",
-    "body": "hertc 现在能一条命令装好：静态的 linux-x86_64 二进制，缺失的 herdr-core 会先由官方安装脚本补上，装完 `hertc --version` 报当前版本，安装与升级会把 release notes 与公告写到本地状态目录。`hertc -h` 仍是简短的用法行，按键在界面内的 help 里。"
-  },
+  "notes": "hertc 0.1.1 支持 Linux 和 macOS 的 x86_64、ARM64，以及 Windows x64。安装器从仓库下载对应平台的程序并校验 SHA-256。",
+  "announcement": null,
   "assets": {
+    "linux-aarch64": {
+      "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/8ce4bc5eba41d246f9325ad3273b92352f00a901/distribution/hertc-linux-aarch64",
+      "sha256": "456cf4bde1543b74fc0af2e36a44ff050721ff335b0f4f41c7f2e8748255a78e"
+    },
     "linux-x86_64": {
-      "url": "https://github.com/miko-mepro/HerTc/releases/download/v0.1.0/hertc-linux-x86_64",
-      "sha256": "607744d4428fa302200b6b405872090d04810e81ab56b4f96f9780c61cebb0b7"
+      "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/8ce4bc5eba41d246f9325ad3273b92352f00a901/distribution/hertc-linux-x86_64",
+      "sha256": "62a39b7513cad42bce101b3f99cb04810e7babd358867e0963c4f7c0b9a72cc0"
+    },
+    "macos-aarch64": {
+      "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/8ce4bc5eba41d246f9325ad3273b92352f00a901/distribution/hertc-macos-aarch64",
+      "sha256": "a8465835d7d44451914d9bf880e54781f7219bc9814364e730bbd56a76533e68"
+    },
+    "macos-x86_64": {
+      "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/8ce4bc5eba41d246f9325ad3273b92352f00a901/distribution/hertc-macos-x86_64",
+      "sha256": "698b342dd2b524e2a5a94effb2eda42d02d069806bb8c1e9b910e2339fe72766"
+    },
+    "windows-x86_64": {
+      "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/8ce4bc5eba41d246f9325ad3273b92352f00a901/distribution/hertc-windows-x86_64.exe",
+      "sha256": "326b26e43f4dd3da225a350d20837d3db279a60ea46b10347e1d2f76fecc5ee5"
     }
   },
   "releases": {
+    "0.1.1": {
+      "version": "0.1.1",
+      "notes": "hertc 0.1.1 支持 Linux 和 macOS 的 x86_64、ARM64，以及 Windows x64。安装器从仓库下载对应平台的程序并校验 SHA-256。",
+      "assets": {
+        "linux-x86_64": {
+          "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/8ce4bc5eba41d246f9325ad3273b92352f00a901/distribution/hertc-linux-x86_64",
+          "sha256": "62a39b7513cad42bce101b3f99cb04810e7babd358867e0963c4f7c0b9a72cc0"
+        },
+        "linux-aarch64": {
+          "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/8ce4bc5eba41d246f9325ad3273b92352f00a901/distribution/hertc-linux-aarch64",
+          "sha256": "456cf4bde1543b74fc0af2e36a44ff050721ff335b0f4f41c7f2e8748255a78e"
+        },
+        "macos-x86_64": {
+          "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/8ce4bc5eba41d246f9325ad3273b92352f00a901/distribution/hertc-macos-x86_64",
+          "sha256": "698b342dd2b524e2a5a94effb2eda42d02d069806bb8c1e9b910e2339fe72766"
+        },
+        "macos-aarch64": {
+          "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/8ce4bc5eba41d246f9325ad3273b92352f00a901/distribution/hertc-macos-aarch64",
+          "sha256": "a8465835d7d44451914d9bf880e54781f7219bc9814364e730bbd56a76533e68"
+        },
+        "windows-x86_64": {
+          "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/8ce4bc5eba41d246f9325ad3273b92352f00a901/distribution/hertc-windows-x86_64.exe",
+          "sha256": "326b26e43f4dd3da225a350d20837d3db279a60ea46b10347e1d2f76fecc5ee5"
+        }
+      }
+    },
     "0.1.0": {
       "version": "0.1.0",
       "notes": "### hertc 0.1.0\n\n首个发行版。此前只能自己装 Rust 与 Zig 从源码构建。\n\n- 一条命令安装：`curl -fsSL https://raw.githubusercontent.com/miko-mepro/HerTc/HEAD/distribution/install.sh | sh`\n- 资产是单个静态可执行文件 `hertc-linux-x86_64`（`x86_64-unknown-linux-musl`，无动态依赖、无压缩包）\n- 装到 `~/.local/bin/hertc`，已存在即原地升级；`HERDC_INSTALL_DIR` 改目录，`HERDC_VERSION` 装指定版本\n- 安装前检查 herdr-core：`hc` 缺失时执行官方安装脚本，`hc --version` 低于 0.1.23 时提示 `hc update` 并不安装\n- 新增 `hertc --version`；`hertc -h` 的用法行补上 `--version`\n- 安装或升级后把 release notes 与公告写到 `$XDG_STATE_HOME/hertc/`，TUI 直接读取，不联网\n- 版本从 `0.0.0` 提到 `0.1.0`，release profile 开 `lto = \"thin\"` 与 `strip = true`",
       "assets": {
         "linux-x86_64": {
-          "url": "https://github.com/miko-mepro/HerTc/releases/download/v0.1.0/hertc-linux-x86_64",
+          "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/76a8cbecff154563b367c408af3e413f7423cc10/distribution/hertc-linux-x86_64",
           "sha256": "607744d4428fa302200b6b405872090d04810e81ab56b4f96f9780c61cebb0b7"
         }
       },
