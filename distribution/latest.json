@@ -3,13 +3,34 @@
   "core_min_version": "0.1.23",
   "core_protocol": 1,
   "notes": "### hertc 0.1.0\n\n首个发行版。此前只能自己装 Rust 与 Zig 从源码构建。\n\n- 一条命令安装：`curl -fsSL https://raw.githubusercontent.com/miko-mepro/HerTc/HEAD/distribution/install.sh | sh`\n- 资产是单个静态可执行文件 `hertc-linux-x86_64`（`x86_64-unknown-linux-musl`，无动态依赖、无压缩包）\n- 装到 `~/.local/bin/hertc`，已存在即原地升级；`HERDC_INSTALL_DIR` 改目录，`HERDC_VERSION` 装指定版本\n- 安装前检查 herdr-core：`hc` 缺失时执行官方安装脚本，`hc --version` 低于 0.1.23 时提示 `hc update` 并不安装\n- 新增 `hertc --version`；`hertc -h` 的用法行补上 `--version`\n- 安装或升级后把 release notes 与公告写到 `$XDG_STATE_HOME/hertc/`，TUI 直接读取，不联网\n- 版本从 `0.0.0` 提到 `0.1.0`，release profile 开 `lto = \"thin\"` 与 `strip = true`",
-  "announcement": null,
-  "assets": {},
+  "announcement": {
+    "version": "0.1.0",
+    "id": "v010",
+    "title": "hertc 0.1.0 发布",
+    "body": "hertc 现在能一条命令装好：静态的 linux-x86_64 二进制，缺失的 herdr-core 会先由官方安装脚本补上，装完 `hertc --version` 报当前版本，安装与升级会把 release notes 与公告写到本地状态目录。`hertc -h` 仍是简短的用法行，按键在界面内的 help 里。"
+  },
+  "assets": {
+    "linux-x86_64": {
+      "url": "https://github.com/miko-mepro/HerTc/releases/download/v0.1.0/hertc-linux-x86_64",
+      "sha256": "607744d4428fa302200b6b405872090d04810e81ab56b4f96f9780c61cebb0b7"
+    }
+  },
   "releases": {
     "0.1.0": {
       "version": "0.1.0",
       "notes": "### hertc 0.1.0\n\n首个发行版。此前只能自己装 Rust 与 Zig 从源码构建。\n\n- 一条命令安装：`curl -fsSL https://raw.githubusercontent.com/miko-mepro/HerTc/HEAD/distribution/install.sh | sh`\n- 资产是单个静态可执行文件 `hertc-linux-x86_64`（`x86_64-unknown-linux-musl`，无动态依赖、无压缩包）\n- 装到 `~/.local/bin/hertc`，已存在即原地升级；`HERDC_INSTALL_DIR` 改目录，`HERDC_VERSION` 装指定版本\n- 安装前检查 herdr-core：`hc` 缺失时执行官方安装脚本，`hc --version` 低于 0.1.23 时提示 `hc update` 并不安装\n- 新增 `hertc --version`；`hertc -h` 的用法行补上 `--version`\n- 安装或升级后把 release notes 与公告写到 `$XDG_STATE_HOME/hertc/`，TUI 直接读取，不联网\n- 版本从 `0.0.0` 提到 `0.1.0`，release profile 开 `lto = \"thin\"` 与 `strip = true`",
-      "assets": {}
+      "assets": {
+        "linux-x86_64": {
+          "url": "https://github.com/miko-mepro/HerTc/releases/download/v0.1.0/hertc-linux-x86_64",
+          "sha256": "607744d4428fa302200b6b405872090d04810e81ab56b4f96f9780c61cebb0b7"
+        }
+      },
+      "announcement": {
+        "version": "0.1.0",
+        "id": "v010",
+        "title": "hertc 0.1.0 发布",
+        "body": "hertc 现在能一条命令装好：静态的 linux-x86_64 二进制，缺失的 herdr-core 会先由官方安装脚本补上，装完 `hertc --version` 报当前版本，安装与升级会把 release notes 与公告写到本地状态目录。`hertc -h` 仍是简短的用法行，按键在界面内的 help 里。"
+      }
     }
   }
 }
