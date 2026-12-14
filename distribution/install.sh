@@ -193,8 +193,9 @@ write_state() {
     cat > "$STATE_DIR/release-notes.json" <<EOF
 {
   "version": "$version",
+  "revision": $revision,
   "body": "$body",
-  "update_install_command": "curl -fsSL $RELEASES_URL/install.sh | sh"
+  "update_install_command": "$update_command"
 }
 EOF
     if [ -n "$ann_version" ]; then
@@ -318,6 +319,16 @@ main() {
     is_sha256 "$asset_sha" ||
         die "manifest 里 $PLATFORM 的 sha256 不是 64 位十六进制，拒绝下载"
 
+    revision=$(value_of "${prefix:+$prefix.}revision")
+    if [ -z "$revision" ]; then
+        revision=0
+        update_command="curl -fsSL $RELEASES_URL/install.sh | sh"
+    else
+        update_command="hertc update"
+    fi
+    case "$revision" in
+        *[!0-9]*|0?*) die "manifest 的 revision 无效" ;;
+    esac
     check_core "$core_min_version"
     OLD_STATE=""
     [ -f "$STATE_DIR/product-announcements.json" ] && OLD_STATE="$STATE_DIR/product-announcements.json"

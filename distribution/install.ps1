@@ -45,7 +45,11 @@
         $exe = Join-Path $dir 'hertc.exe'
         Download $asset.url "$tmp\hertc.exe"
         if ((Get-FileHash -LiteralPath "$tmp\hertc.exe" -Algorithm SHA256).Hash -ne $asset.sha256) { throw 'SHA-256 mismatch. Existing installation unchanged.' }
-        if ((& "$tmp\hertc.exe" --version) -ne "hertc $($release.version)" -or $LASTEXITCODE) { throw 'Unexpected hertc version' }
+        $revision = [uint32]$release.revision
+        $label = "hertc $($release.version)"
+        if ($revision -eq 1) { $label += ' (fix)' }
+        elseif ($revision -gt 1) { $label += " (fix $revision)" }
+        if ((& "$tmp\hertc.exe" --version) -ne $label -or $LASTEXITCODE) { throw 'Unexpected hertc version' }
         if (Test-Path -LiteralPath $exe) { [IO.File]::Replace("$tmp\hertc.exe", $exe, "$tmp\previous.exe") }
         else { [IO.File]::Move("$tmp\hertc.exe", $exe) }
         [IO.Directory]::CreateDirectory($state) | Out-Null
@@ -53,7 +57,8 @@
         $seen = @()
         if (Test-Path -LiteralPath $ann) { $seen = @(([IO.File]::ReadAllText($ann, $utf8) | ConvertFrom-Json).seen) }
         Save-State $ann @{latest=$release.announcement; seen=$seen}
-        Save-State "$state\release-notes.json" @{version=$release.version; body=$release.notes; update_install_command="irm $base/install.ps1 | iex"}
+        $command = if ($null -eq $release.revision) { "irm $base/install.ps1 | iex" } else { "hertc update" }
+        Save-State "$state\release-notes.json" @{version=$release.version; revision=$revision; body=$release.notes; update_install_command=$command}
         if (($env:Path -split ';') -notcontains $dir) {
             $env:Path = "$dir;$env:Path"
             Write-Host "Add $dir to your user PATH for future PowerShell sessions."

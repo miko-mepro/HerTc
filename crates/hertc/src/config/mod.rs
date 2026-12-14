@@ -494,10 +494,14 @@ impl Default for Worktrees {
 }
 
 /// 一段配置。
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Config {
     /// 是否在 session 就绪后显示 Onboarding，缺省显示。
     pub onboarding: Option<bool>,
+    /// 本地 core 未运行且连接失败时，是否先用 `hc server start` 启动。
+    pub autostart: bool,
+    /// 启动 TUI 后在后台检查 hertc 更新。
+    pub update_check: bool,
     /// `[keys]` 的动作到键位串列表。
     pub keys: Vec<(String, Vec<String>)>,
     /// `[[keys.command]]` 的自定义命令表。
@@ -514,11 +518,19 @@ pub struct Config {
     pub session: Option<String>,
 }
 
+impl Default for Config {
+    fn default() -> Self {
+        Self::defaults()
+    }
+}
+
 impl Config {
     /// 内置默认值。
     pub fn defaults() -> Self {
         Self {
             onboarding: None,
+            autostart: true,
+            update_check: true,
             keys: Vec::new(),
             commands: Vec::new(),
             theme: theme::ThemeConfig::default(),
@@ -672,6 +684,25 @@ pub fn load(path: &Path) -> Result<(Config, Vec<Diagnostic>), Error> {
         match key.as_str() {
             "onboarding" => match value.as_bool() {
                 Some(show) => config.onboarding = Some(show),
+                None => diagnostics.push(Diagnostic {
+                    key: key.to_string(),
+                    line: line_of(&text, key),
+                    message: "需要布尔值".to_string(),
+                }),
+            },
+            "update_check" => match value.as_bool() {
+                Some(enabled) => config.update_check = enabled,
+                None => {
+                    config.update_check = false;
+                    diagnostics.push(Diagnostic {
+                        key: key.to_string(),
+                        line: line_of(&text, key),
+                        message: "需要布尔值，已跳过自动检查".to_string(),
+                    });
+                }
+            },
+            "autostart" => match value.as_bool() {
+                Some(autostart) => config.autostart = autostart,
                 None => diagnostics.push(Diagnostic {
                     key: key.to_string(),
                     line: line_of(&text, key),

@@ -12,7 +12,7 @@ use serde::de::DeserializeOwned;
 
 use crate::config::prefs;
 
-const CURRENT: &str = env!("CARGO_PKG_VERSION");
+use crate::update::{self, CURRENT};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum ReleaseContent {
@@ -46,8 +46,12 @@ impl ReleaseContent {
                 version,
                 preview: false,
                 ..
-            } if version.strip_prefix('v').unwrap_or(version) == CURRENT => {
-                prefs::mark_release_seen(&prefs::path(), CURRENT, None)
+            } if version.strip_prefix('v').unwrap_or(version) == update::current_label() => {
+                prefs::mark_release_seen(
+                    &prefs::path(),
+                    version.strip_prefix('v').unwrap_or(version),
+                    None,
+                )
             }
             Self::ReleaseNotes { .. } => Ok(()),
         }
@@ -64,6 +68,8 @@ pub struct ReleaseData {
 #[derive(Deserialize)]
 struct StoredReleaseNotes {
     version: String,
+    #[serde(default)]
+    revision: u32,
     #[serde(default)]
     body: String,
     update_install_command: Option<String>,
@@ -82,16 +88,6 @@ struct AnnouncementStore {
     latest: Option<StoredProductAnnouncement>,
     #[serde(default)]
     seen: BTreeSet<String>,
-}
-
-fn version_parts(label: &str) -> Option<[u32; 3]> {
-    let mut parts = label.strip_prefix('v').unwrap_or(label).split('.');
-    let version = [
-        parts.next()?.parse().ok()?,
-        parts.next()?.parse().ok()?,
-        parts.next()?.parse().ok()?,
-    ];
-    parts.next().is_none().then_some(version)
 }
 
 fn normalize_body(value: &str) -> String {
@@ -140,10 +136,10 @@ fn decode<T: DeserializeOwned>(
     }
 }
 
-/// 启动和配置轮询时读取 hertc 状态目录，两个来源独立生效。
+/// 启动和配置轮询时读取已安装版本的说明、公告和更新预览。
 pub struct ReleaseFiles {
-    paths: [PathBuf; 3],
-    contents: Option<[FileContents; 2]>,
+    paths: [PathBuf; 4],
+    contents: Option<[FileContents; 3]>,
     seen: Result<BTreeSet<String>, String>,
 }
 
@@ -155,6 +151,7 @@ impl ReleaseFiles {
                 dir.join("release-notes.json"),
                 dir.join("product-announcements.json"),
                 prefs::path(),
+                dir.join("update.json"),
             ],
             contents: None,
             seen: Ok(BTreeSet::new()),
@@ -162,8 +159,12 @@ impl ReleaseFiles {
     }
 
     pub fn poll(&mut self) -> Option<(ReleaseData, Vec<String>)> {
-        let [notes, announcements, preferences] = &self.paths;
-        let contents = [file_contents(notes), file_contents(announcements)];
+        let [notes, announcements, preferences, cache] = &self.paths;
+        let contents = [
+            file_contents(notes),
+            file_contents(announcements),
+            file_contents(cache),
+        ];
         let seen = if matches!(contents[1], Ok(Some(_))) {
             prefs::try_load(preferences)
                 .map(|prefs| prefs.product_announcements_seen)
@@ -175,14 +176,17 @@ impl ReleaseFiles {
             return None;
         }
         self.seen = seen;
-        let [notes_bytes, announcement_bytes] = self.contents.insert(contents);
+        let [notes_bytes, announcement_bytes, update_bytes] = self.contents.insert(contents);
         let mut data = ReleaseData::default();
         let mut errors = Vec::new();
-        if let Some(stored) = decode::<StoredReleaseNotes>(notes, notes_bytes, &mut errors) {
-            let version = stored.version.trim().to_owned();
-            data.update_available = version_parts(&version)
-                .zip(version_parts(CURRENT))
-                .is_some_and(|(a, b)| a > b);
+        let installed = decode::<StoredReleaseNotes>(notes, notes_bytes, &mut errors);
+        let preview = decode::<StoredReleaseNotes>(cache, update_bytes, &mut errors)
+            .filter(|m| update::compare(&m.version, m.revision).is_some_and(|o| o.is_gt()));
+        if let Some(stored) = preview.or(installed) {
+            let raw = stored.version.trim();
+            data.update_available =
+                update::compare(raw, stored.revision).is_some_and(|o| o.is_gt());
+            let version = update::label(raw, stored.revision);
             let body = normalize_body(&stored.body);
             if !version.is_empty() && !version.chars().any(char::is_control) && !body.is_empty() {
                 data.notes = Some(Arc::new(ReleaseContent::ReleaseNotes {

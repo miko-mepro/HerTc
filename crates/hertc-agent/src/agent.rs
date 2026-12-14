@@ -1437,7 +1437,7 @@ mod tests {
     #[test]
     fn identify_bun_wrapped_omp() {
         for (runtime, script) in [
-            ("bun", "/home/can/.bun/bin/omp"),
+            ("bun", "/home/user/.bun/bin/omp"),
             (
                 "bun.exe",
                 r"C:\Users\herdr\AppData\Roaming\npm\node_modules\@oh-my-pi\pi-coding-agent\dist\cli.js",

@@ -51,6 +51,9 @@ jobs:
       - shell: bash
         run: |
           version=$(awk '/^version = / {gsub(/"/, "", $3); print $3; exit}' Cargo.toml)
+          revision=$(tr -d '[:space:]' < crates/hertc/src/revision.rs)
+          if [ "$revision" = 1 ]; then version="$version (fix)"
+          elif [ "$revision" -gt 1 ]; then version="$version (fix $revision)"; fi
           "./$ASSET" --version | grep -Fx "hertc $version"
       - uses: actions/upload-artifact@v7
         with:

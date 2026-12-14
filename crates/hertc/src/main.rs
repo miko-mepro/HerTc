@@ -12,6 +12,7 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::collections::btree_map::Entry;
 use std::io::{IsTerminal, Write};
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -1629,8 +1630,17 @@ async fn main() -> ExitCode {
     let (session_name, remote) = match cli::parse() {
         Ok(cli::Command::Connect { session, remote }) => (session, remote),
         Ok(cli::Command::Version) => {
-            println!("hertc {}", env!("CARGO_PKG_VERSION"));
+            println!("hertc {}", hertc::update::current_label());
             return ExitCode::SUCCESS;
+        }
+        Ok(cli::Command::Update(mode)) => {
+            return match hertc::update::run(mode).await {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("更新失败：{error}");
+                    ExitCode::FAILURE
+                }
+            };
         }
         Ok(cli::Command::Machine(command)) => {
             return match command.run() {
@@ -1666,13 +1676,22 @@ async fn main() -> ExitCode {
         Some(profile) => (Some(profile.session.as_str()), Some(profile.target.as_str())),
         None => (session_name.as_deref(), remote.as_deref()),
     };
-    let connection = match session::connect(session_name, remote).await {
-        Ok(connection) => connection,
+    let config_path = config::config_path();
+    let (config, diagnostics) = match config::load(&config_path) {
+        Ok(loaded) => loaded,
         Err(error) => {
             eprintln!("{error}");
             return ExitCode::FAILURE;
         }
     };
+    let connection =
+        match session::connect_or_start(session_name, remote, config.autostart).await {
+            Ok(connection) => connection,
+            Err(error) => {
+                eprintln!("{error}");
+                return ExitCode::FAILURE;
+            }
+        };
     let hello = connection.hello();
     if !std::io::stdout().is_terminal() {
         println!(
@@ -1704,7 +1723,19 @@ async fn main() -> ExitCode {
     };
     let (endpoints, active_endpoint) = EndpointRegistry::start(connection, catalog.as_ref());
     let tasks = tokio::task::LocalSet::new();
-    match tasks.run_until(run(endpoint, &mut app, reader, endpoints, active_endpoint)).await {
+    match tasks
+        .run_until(run(
+            endpoint,
+            &mut app,
+            reader,
+            endpoints,
+            active_endpoint,
+            config_path,
+            config,
+            diagnostics,
+        ))
+        .await
+    {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("{error}");
@@ -1719,9 +1750,10 @@ async fn run(
     mut reader: hc_proto::client::Client,
     mut endpoints: EndpointRegistry,
     mut active_endpoint: ClientEndpointId,
+    config_path: PathBuf,
+    mut config: config::Config,
+    diagnostics: Vec<config::Diagnostic>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let config_path = config::config_path();
-    let (mut config, diagnostics) = config::load(&config_path)?;
     let (mut theme, theme_diagnostics) =
         hertc::render::theme::resolve_effective_theme(&config.theme, None, config.ui.accent);
     let mut watcher = Watcher::new(config_path.clone(), config.clone());
@@ -1800,6 +1832,9 @@ async fn run(
     let mut worktree = WorktreeUi::new(worktree_unavailable);
     let mut integration = IntegrationUi::new();
     let mut image_paste = image_paste::ImagePaste::new();
+    if config.update_check {
+        tokio::spawn(hertc::update::background());
+    }
     let mut release_files = hertc::release_notes::ReleaseFiles::new();
     let mut tab_bar_state = chrome::TabBarState::default();
     let mut overlays = Overlays::new();

@@ -25,7 +25,7 @@
 
 ## 安装
 
-选一条适合你系统的命令。安装器会自动识别架构，在替换程序前校验 SHA-256。**升级时重新运行同一条命令即可。**
+选一条适合你系统的命令。安装器会自动识别架构，在替换程序前校验 SHA-256。已安装的用户可以直接查看[更新 hertc](#更新-hertc)。
 
 ### Linux 和 macOS
 
@@ -70,26 +70,42 @@ curl -fsSL https://raw.githubusercontent.com/miko-mepro/HerTc/HEAD/distribution/
 
 </details>
 
+### 更新 hertc
+
+从 `0.1.9 (fix)` 起，在 shell 中运行 `hertc update` 即可升级。原版 `0.1.9` 和更早版本的用户，请先重新运行一次上方的安装命令。
+
+| 命令 | 作用 |
+| --- | --- |
+| `hertc update --check` | 查看当前版本和最新版本，不安装 |
+| `hertc update` | 安装更新，包括同版本的修复 |
+| `hertc update --force` | 即使已是最新版也重新安装，仍会跳过降级 |
+
+更新前按 `Ctrl+B` → `q` 离开界面。更新命令通过 `curl` 下载对应平台的程序，校验 SHA-256 后替换当前可执行文件。运行 `hertc --version` 核对结果，再启动 hertc 接回 session。更新期间无需停止 core。如果提示 hc 版本过低，先运行 `hc update`。
+
 ## 第一次使用
 
 ![hertc 中的 shop 项目。左侧列出三个 space，当前 tab 左边显示服务日志，右边显示测试结果。](assets/hertc.png)
 
 <p align="center"><sub>在 shop 中并排查看服务日志和测试结果。切到 website 时，服务仍会继续运行。</sub></p>
 
-进入项目目录，启动一个名为 `demo` 的 session，再用 hertc 连接它。
+进入项目目录，用 hertc 连接一个名为 `demo` 的 session。本地 core 没有运行时，hertc 会先启动它。
 
 **Linux 和 macOS**
 
 ```sh
-HC_SESSION=demo hc server start
 hertc --session demo
 ```
 
 **Windows PowerShell**
 
 ```powershell
-$env:HC_SESSION = 'demo'
-hc server start
+hertc --session demo
+```
+
+也可以先手动启动 core，再连接：
+
+```sh
+HC_SESSION=demo hc server start
 hertc --session demo
 ```
 
@@ -243,6 +259,26 @@ open_worktree = "prefix+shift+o"
 
 `selection_bg` 也会影响侧栏导航时的选中行。关闭自动复制后，仍可在 copy mode 中按 `y` 复制。示例中的 `prefix+shift+o` 对应 `Ctrl+B` → `Shift+O`。
 
+### 关闭自动启动 core
+
+hertc 启动时如果本地 core 没有运行，会先执行 `hc server start` 再连接。使用 `--remote` 或已选远端机器时不会启动远端的 core。要关闭这个行为，在配置文件顶层加入：
+
+```toml
+autostart = false
+```
+
+关闭后，core 未运行时会直接报告会话不可达。
+
+### 关闭自动检查更新
+
+TUI 默认在启动后通过 `curl` 读取 GitHub 上的[发行清单](https://raw.githubusercontent.com/miko-mepro/HerTc/public/distribution/latest.json)，每 24 小时最多自动检查一次。发现新版时，从全局菜单打开 **update ready** 查看更新说明。只有手动运行更新命令才会下载程序。
+
+要关闭后台检查，在 `~/.config/herdr/config.toml` 的第一个配置段之前加入以下设置，下次启动生效。手动更新命令仍然可用。
+
+```toml
+update_check = false
+```
+
 ## 常见问题
 
 ### 安装成功后找不到 hertc 或 hc
@@ -261,7 +297,7 @@ hertc 默认使用 Kitty 图像协议。先确认外层 terminal 支持该协议
 
 ### 如何查看本次更新
 
-从全局菜单打开 **what's new** 查看安装器保存的更新说明。也可以浏览 [GitHub Releases](https://github.com/miko-mepro/HerTc/releases)。
+从全局菜单打开 **what's new** 查看本地保存的更新说明。也可以浏览 [GitHub Releases](https://github.com/miko-mepro/HerTc/releases)。
 
 ## 社区
 

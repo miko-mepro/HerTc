@@ -67,6 +67,13 @@ def normalize_version(value: str) -> str:
     return version
 
 
+def read_revision() -> int:
+    raw = (ROOT / "crates/hertc/src/revision.rs").read_text().strip()
+    if not re.fullmatch(r"0|[1-9][0-9]*", raw) or int(raw) > 0xffffffff:
+        raise ManifestError("revision 必须是 u32 整数")
+    return int(raw)
+
+
 def version_key(version: str) -> tuple[int, int, int]:
     major, minor, patch = version.split(".")
     return int(major), int(minor), int(patch)
@@ -228,7 +235,9 @@ def command_update(args: argparse.Namespace) -> int:
         for key, entry in releases.items():
             history[normalize_version(key)] = entry
 
+    revision = read_revision()
     history[version] = {
+        "revision": revision,
         "version": version,
         "notes": notes,
         "assets": urls,
@@ -239,6 +248,7 @@ def command_update(args: argparse.Namespace) -> int:
     }
 
     merged: dict[str, Any] = {
+        "revision": revision,
         "version": version,
         "core_min_version": core_min_version,
         "core_protocol": core_protocol,
@@ -301,8 +311,12 @@ def command_check(args: argparse.Namespace) -> int:
     manifest_path = Path(args.manifest)
     if not manifest_path.exists():
         raise ManifestError(f"缺少 {manifest_path}")
-    canonical = canonicalize(load_manifest(manifest_path), str(manifest_path))
+    manifest = load_manifest(manifest_path)
+    canonical = canonicalize(manifest, str(manifest_path))
 
+    revision = manifest.get("revision", 0)
+    if type(revision) is not int or revision != read_revision():
+        raise ManifestError("manifest 的 revision 与 hertc 源码不一致")
     if canonical["version"] != cargo_version:
         raise ManifestError(
             f"manifest 版本 {canonical['version']} 与根 Cargo.toml 的 {cargo_version} 不一致"
@@ -333,6 +347,8 @@ def command_check(args: argparse.Namespace) -> int:
             raise ManifestError(
                 f"releases.{cargo_version}.assets 必须与顶层 assets 一致"
             )
+        if type(entry.get("revision", 0)) is not int or entry.get("revision", 0) != revision:
+            raise ManifestError("当前版本的 revision 与顶层不一致")
         if not str(canonical["notes"]).strip():
             raise ManifestError(f"{cargo_version} 的 notes 为空")
 

@@ -22,5 +22,6 @@ pub mod runtime;
 pub mod selection;
 pub mod sound;
 pub mod ui;
+pub mod update;
 pub mod workspace;
 pub mod worktree;

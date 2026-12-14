@@ -2,6 +2,7 @@ use hertc::endpoint::{EndpointCatalog, ProfileId};
 
 pub(crate) const USAGE: &str = "用法：hertc [--session <名称>] [--remote <ssh 目标>]
       hertc --version
+      hertc update [--check | --force]
       hertc machine add <ssh 目标> [--label <标签>] [--remote-session <名称>]
       hertc machine list
       hertc machine select <ProfileId|local>";
@@ -12,6 +13,7 @@ pub(crate) enum Command {
         remote: Option<String>,
     },
     Machine(Machine),
+    Update(hertc::update::Mode),
     Version,
 }
 
@@ -60,6 +62,15 @@ pub(crate) fn parse() -> Result<Command, String> {
     let mut args = std::env::args().skip(1).peekable();
     if args.next_if(|arg| arg == "machine").is_some() {
         return parse_machine(args.collect()).map(Command::Machine);
+    }
+    if args.next_if(|arg| arg == "update").is_some() {
+        use hertc::update::Mode;
+        return match (args.next().as_deref(), args.next()) {
+            (None, None) => Ok(Command::Update(Mode::Install)),
+            (Some("--check"), None) => Ok(Command::Update(Mode::Check)),
+            (Some("--force"), None) => Ok(Command::Update(Mode::Force)),
+            _ => Err("用法：hertc update [--check | --force]".into()),
+        };
     }
     let mut session = None;
     let mut remote = None;

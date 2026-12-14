@@ -85,6 +85,12 @@ pub enum Error {
         found: u32,
         supported: u32,
     },
+    /// 本地 core 未运行，自动启动失败。
+    Autostart {
+        session: String,
+        target: String,
+        reason: String,
+    },
 }
 
 impl fmt::Display for Error {
@@ -105,6 +111,14 @@ impl fmt::Display for Error {
                 f,
                 "会话 {session} 协议代不兼容（{target}）：core 报 {found}，本客户端支持 {supported}"
             ),
+            Error::Autostart {
+                session,
+                target,
+                reason,
+            } => write!(
+                f,
+                "会话 {session} 不可达（{target}），自动启动 core 失败：{reason}"
+            ),
         }
     }
 }
@@ -114,7 +128,7 @@ impl std::error::Error for Error {
         match self {
             Error::Endpoint(source) => Some(source),
             Error::Connect { source, .. } => Some(source),
-            Error::Incompatible { .. } => None,
+            Error::Incompatible { .. } | Error::Autostart { .. } => None,
         }
     }
 }
@@ -125,6 +139,76 @@ impl std::error::Error for Error {
 /// 只连接，不启动 core：目标不存在时按不可达失败。
 pub async fn connect(session: Option<&str>, remote: Option<&str>) -> Result<Connection, Error> {
     connect_endpoint(resolve(session, remote)?).await
+}
+
+/// 连接本地 core；socket 不可达且 `autostart` 为真时，先用
+/// `hc server start` 启动同一会话的 core，再重连一次。
+///
+/// 远端 endpoint 不启动任何进程：远端 core 由那台机器自己管理。
+pub async fn connect_or_start(
+    session: Option<&str>,
+    remote: Option<&str>,
+    autostart: bool,
+) -> Result<Connection, Error> {
+    let endpoint = resolve(session, remote)?;
+    let first = match connect_endpoint(endpoint.clone()).await {
+        Ok(connection) => return Ok(connection),
+        Err(error) => error,
+    };
+    if !autostart || !matches!(endpoint, Endpoint::Local(_)) {
+        return Err(first);
+    }
+    if !matches!(
+        &first,
+        Error::Connect {
+            source: hc_proto::client::Error::Transport(_),
+            ..
+        }
+    ) {
+        return Err(first);
+    }
+    let Endpoint::Local(local) = &endpoint else {
+        return Err(first);
+    };
+    let (session, target) = (local.session.clone(), describe(&endpoint));
+    start_core(&local.session)
+        .await
+        .map_err(|reason| Error::Autostart {
+            session,
+            target,
+            reason,
+        })?;
+    connect_endpoint(endpoint).await
+}
+
+/// 用与 endpoint 相同的会话名执行 `hc server start`，返回可直接展示的失败原因。
+async fn start_core(session: &str) -> Result<(), String> {
+    let output = tokio::process::Command::new("hc")
+        .args(["server", "start"])
+        .env("HC_SESSION", session)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .await;
+    let output = match output {
+        Ok(output) => output,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err(
+                "未找到 hc；先安装 herdr-core（https://releases.herdr.dev/core/install.sh）"
+                    .to_string(),
+            );
+        }
+        Err(error) => return Err(format!("无法运行 hc server start：{error}")),
+    };
+    if output.status.success() {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let detail = stderr.trim();
+    Err(if detail.is_empty() {
+        format!("hc server start 退出状态 {}", output.status)
+    } else {
+        format!("hc server start 退出状态 {}：{detail}", output.status)
+    })
 }
 
 /// 解析一次 endpoint，以便重连沿用同一个会话目标。
