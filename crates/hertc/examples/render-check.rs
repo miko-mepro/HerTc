@@ -2670,7 +2670,7 @@ fn main() {
             &mut failures,
             "Settings 的标题、五节和 Integrations 选项分别占用各自行",
             text[2].contains("settings")
-                && text[3].contains("theme   indicators   sound   toasts   ● integrations")
+                && text[3].contains("theme   language   indicators   sound   toasts   ● integrations")
                 && text[6].contains("agent integrations")
                 && text[9].contains("+ pi")
                 && text[9].contains("available")
@@ -2691,7 +2691,10 @@ fn main() {
             &mut failures,
             "4.1 选中行、分节和按钮使用当前帧命中",
             hits.settings_section(11, 3) == Some(SettingsSection::Theme)
-                && hits.settings_section(53, 3) == Some(SettingsSection::Integrations)
+                && hits.settings_section(
+                    text[3].find("integrations").expect("分节行含 integrations") as u16,
+                    3,
+                ) == Some(SettingsSection::Integrations)
                 && hits.settings_row(11, 10) == Some(1)
                 && hits.settings_row(11, 22) == Some(13)
                 && hits.settings_row(11, 23).is_none()

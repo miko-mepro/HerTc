@@ -125,12 +125,12 @@ impl WorktreeEntry {
 
     pub fn status_label(&self) -> String {
         let mut labels = Vec::new();
-        if self.open_space.is_some() { labels.push("open"); }
-        if !self.is_linked { labels.push("root"); }
+        if self.open_space.is_some() { labels.push(crate::i18n::text("open", "已打开")); }
+        if !self.is_linked { labels.push(crate::i18n::text("root", "主工作树")); }
         if self.is_detached { labels.push("detached"); }
         if self.is_bare { labels.push("bare"); }
-        if self.is_prunable { labels.push("prunable"); }
-        if self.is_locked { labels.push("locked"); }
+        if self.is_prunable { labels.push(crate::i18n::text("prunable", "可清理")); }
+        if self.is_locked { labels.push(crate::i18n::text("locked", "已锁定")); }
         labels.join(" · ")
     }
 }

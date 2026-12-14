@@ -13,6 +13,7 @@ use crate::config::StatusIndicatorStyle;
 use crate::endpoint::{ClientEndpointId, EndpointState};
 use crate::git::board::GitBoard;
 use crate::git::probe::RepoFacts;
+use crate::i18n;
 use crate::input::copy_mode::CopyState;
 use crate::input::keys::{Action, KeyMap};
 use crate::input::modes::Mode;
@@ -245,55 +246,64 @@ pub fn mode_bar_text(mode: Mode, waiting_prefix: bool, map: &KeyMap) -> Option<S
 
 // 模式条的字段、颜色和搜索区几何取自 herdr 0.9.5 client/shell/render.rs（Apache-2.0）。
 fn rhs(map: &KeyMap, action: Action) -> String {
-    map.prefix_rhs_label(action).unwrap_or_else(|| "unset".into())
+    map.prefix_rhs_label(action)
+        .unwrap_or_else(|| i18n::text("unset", "未设置").into())
 }
 
 fn prefix_hints(map: &KeyMap, key: Style) -> Line<'static> {
     let prefix = map.prefix().map(|combo| combo.label()).unwrap_or_else(|| "ctrl+b".into());
     Line::from(vec![
-        " ".into(), Span::styled("esc", key), " cancel  ".into(),
-        Span::styled(prefix, key), " send prefix  ".into(),
-        Span::styled(rhs(map, Action::WorkspacePicker), key), " workspace nav  ".into(),
-        Span::styled(rhs(map, Action::Help), key), " keybinds".into(),
+        " ".into(), Span::styled("esc", key), i18n::text(" cancel  ", " 取消  ").into(),
+        Span::styled(prefix, key), i18n::text(" send prefix  ", " 发送前缀  ").into(),
+        Span::styled(rhs(map, Action::WorkspacePicker), key), i18n::text(" workspace nav  ", " workspace 导航  ").into(),
+        Span::styled(rhs(map, Action::Help), key), i18n::text(" keybinds", " 快捷键").into(),
     ])
 }
 
 fn navigate_hints(map: &KeyMap, key: Style) -> Line<'static> {
     Line::from(vec![
-        " esc back  ".into(), Span::styled("↑/↓", key), " workspace  ".into(),
-        Span::styled("tab", key), " pane  ".into(),
-        Span::styled(rhs(map, Action::Help), key), " keybinds".into(),
+        i18n::text(" esc back  ", " esc 返回  ").into(), Span::styled("↑/↓", key),
+        i18n::text(" workspace  ", " workspace  ").into(),
+        Span::styled("tab", key), i18n::text(" pane  ", " pane  ").into(),
+        Span::styled(rhs(map, Action::Help), key), i18n::text(" keybinds", " 快捷键").into(),
     ])
 }
 
 fn resize_hints(key: Style) -> Line<'static> {
     Line::from(vec![
-        "  ".into(), Span::styled("h/l", key), " width  ".into(),
-        Span::styled("j/k", key), " height  ".into(), Span::styled("esc", key), " done".into(),
+        "  ".into(), Span::styled("h/l", key), i18n::text(" width  ", " 宽度  ").into(),
+        Span::styled("j/k", key), i18n::text(" height  ", " 高度  ").into(),
+        Span::styled("esc", key), i18n::text(" done", " 完成").into(),
     ])
 }
 
 fn copy_hints(copy: &CopyState, key: Style) -> Line<'static> {
-    let select = if copy.selection.is_some() { " selecting  " } else { " select  " };
+    let select = if copy.selection.is_some() {
+        i18n::text(" selecting  ", " 选择中  ")
+    } else {
+        i18n::text(" select  ", " 选择  ")
+    };
     let count = match copy.current {
         Some(index) => format!(" {}/{}", index + 1, copy.matches.len()),
         None if !copy.query.is_empty() => " 0/0".into(),
         None => String::new(),
     };
     let (exit, label) = if copy.query.is_empty() && copy.selection.is_none() {
-        ("q/esc", " exit")
+        ("q/esc", i18n::text(" exit", " 退出"))
     } else {
-        ("esc", " clear  q exit")
+        ("esc", i18n::text(" clear  q exit", " 清除  q 退出"))
     };
     Line::from(vec![
-        " ".into(), Span::styled("h/j/k/l w/b/e { }", key), " move  ".into(),
-        Span::styled("/ ?", key), " search  ".into(), Span::styled("n/N", key),
-        format!(" repeat{count}  ").into(), Span::styled("v/space", key), select.into(),
-        Span::styled("y/enter", key), " copy  ".into(), Span::styled(exit, key), label.into(),
+        " ".into(), Span::styled("h/j/k/l w/b/e { }", key), i18n::text(" move  ", " 移动  ").into(),
+        Span::styled("/ ?", key), i18n::text(" search  ", " 搜索  ").into(), Span::styled("n/N", key),
+        format!(" {}{count}  ", i18n::text("repeat", "重复")).into(), Span::styled("v/space", key), select.into(),
+        Span::styled("y/enter", key), i18n::text(" copy  ", " 复制  ").into(), Span::styled(exit, key), label.into(),
     ])
 }
 
-const SEARCH_FOOTER: &str = "  enter search  esc cancel";
+fn search_footer() -> &'static str {
+    i18n::text("  enter search  esc cancel", "  enter 搜索  esc 取消")
+}
 
 fn search_marker(direction: crate::selection::search::Direction) -> &'static str {
     match direction {
@@ -304,25 +314,31 @@ fn search_marker(direction: crate::selection::search::Direction) -> &'static str
 
 /// 导航模式的键位提示。
 pub fn navigate_bar_text(map: &KeyMap) -> String {
-    format!("NAVIGATE {}", navigate_hints(map, Style::default()))
+    format!("{} {}", i18n::text("NAVIGATE", "导航"), navigate_hints(map, Style::default()))
 }
 
 /// 调整模式的键位提示。
 pub fn resize_bar_text() -> String {
-    format!("RESIZE{}", resize_hints(Style::default()))
+    format!("{}{}", i18n::text("RESIZE", "调整"), resize_hints(Style::default()))
 }
 
 /// copy 模式的键位提示或未裁剪的搜索文本。
 pub fn copy_bar_text(copy: &CopyState) -> String {
     if let Some(prompt) = &copy.prompt {
-        return format!("COPY {}{}{SEARCH_FOOTER}", search_marker(prompt.direction), prompt.input.value());
+        return format!(
+            "{} {}{}{}",
+            i18n::text("COPY", "复制"),
+            search_marker(prompt.direction),
+            prompt.input.value(),
+            search_footer()
+        );
     }
-    format!("COPY {}", copy_hints(copy, Style::default()))
+    format!("{} {}", i18n::text("COPY", "复制"), copy_hints(copy, Style::default()))
 }
 
 /// 当前前缀及其第二键。
 pub fn prefix_bar_text(map: &KeyMap) -> String {
-    format!("PREFIX {}", prefix_hints(map, Style::default()))
+    format!("{} {}", i18n::text("PREFIX", "前缀"), prefix_hints(map, Style::default()))
 }
 
 /// 绘制当前模式及生效键位。返回值决定本帧命中和遮挡。
@@ -337,15 +353,15 @@ pub fn render_mode_bar(
     let mode_style = key.fg(theme.fill_foreground()).bg(if resize { theme.mauve } else { theme.accent });
     let map = router.map();
     let (title, hints) = if let Some(error) = endpoint_error {
-        (" ERROR ", Line::from(format!(" {error}")))
+        (i18n::text(" ERROR ", " 错误 "), Line::from(format!(" {error}")))
     } else if let Some(copy) = copy {
-        (" COPY ", if copy.prompt.is_some() { Line::default() } else { copy_hints(copy, key) })
+        (i18n::text(" COPY ", " 复制 "), if copy.prompt.is_some() { Line::default() } else { copy_hints(copy, key) })
     } else if router.waiting_prefix() {
-        (" PREFIX ", prefix_hints(map, key))
+        (i18n::text(" PREFIX ", " 前缀 "), prefix_hints(map, key))
     } else {
         match router.stack().top() {
-            Mode::Resize => (" RESIZE ", resize_hints(key)),
-            Mode::Navigate => (" NAVIGATE ", navigate_hints(map, key)),
+            Mode::Resize => (i18n::text(" RESIZE ", " 调整 "), resize_hints(key)),
+            Mode::Navigate => (i18n::text(" NAVIGATE ", " 导航 "), navigate_hints(map, key)),
             _ => return false,
         }
     };
@@ -356,16 +372,17 @@ pub fn render_mode_bar(
     buf.set_line(x, rect.y, &hints, rect.right().saturating_sub(x));
     if endpoint_error.is_none() && let Some(prompt) = copy.and_then(|state| state.prompt.as_ref()) {
         if rect.width >= 8 { buf.set_string(rect.x + 7, rect.y, search_marker(prompt.direction), key); }
-        let footer = if rect.width >= 50 { SEARCH_FOOTER.len() as u16 } else { 0 };
+        let footer_text = search_footer();
+        let footer = if rect.width >= 50 { footer_text.len() as u16 } else { 0 };
         let start = rect.x + rect.width.min(8);
         let field = Rect::new(start, rect.y, (rect.right() - start).saturating_sub(footer), 1);
         if let Some(cursor) = super::overlay::draw_editor(buf, field, &prompt.input, base.fg(theme.text)) {
             buf[cursor].set_style(base.fg(theme.panel_bg).bg(theme.text));
         }
-        if footer > 0 { buf.set_string(rect.right() - footer, rect.y, SEARCH_FOOTER, base); }
+        if footer > 0 { buf.set_string(rect.right() - footer, rect.y, footer_text, base); }
     }
     if update_available && router.stack().top() == Mode::Navigate {
-        let label = " update ready";
+        let label = i18n::text(" update ready", " 更新就绪");
         let width = rect.width.min(label.len() as u16);
         buf.set_stringn(rect.right() - width, rect.y, label, usize::from(width), key);
     }
@@ -472,15 +489,9 @@ pub fn attention_color(theme: &Palette, attention: Attention) -> Option<ratatui:
     }
 }
 
-/// 状态的显示名。
+/// 状态的显示名；状态行、侧栏 token 与单列 header 共用一份文案。
 pub fn attention_label(attention: Attention) -> &'static str {
-    match attention {
-        Attention::Blocked => "等人",
-        Attention::Working => "工作中",
-        Attention::Done => "完成未查看",
-        Attention::Idle => "空闲",
-        Attention::Unknown => "未知",
-    }
+    i18n::attention_label(attention)
 }
 
 /// 一个 pane 条目的文本：状态标记加 agent 名；未知 agent 只显示 pane 标识。
@@ -1111,17 +1122,18 @@ pub fn draw(
             ));
         }
         _ => {
+            let spaces = workspace.spaces.len();
+            let panes = workspace
+                .spaces
+                .iter()
+                .flat_map(|space| space.tabs.iter())
+                .map(|tab| tab_panes(tab).len())
+                .sum::<usize>();
             spans.push(Span::styled(
-                format!(
-                    "{} 个 space · {} 个 pane",
-                    workspace.spaces.len(),
-                    workspace
-                        .spaces
-                        .iter()
-                        .flat_map(|space| space.tabs.iter())
-                        .map(|tab| tab_panes(tab).len())
-                        .sum::<usize>(),
-                ),
+                match i18n::language() {
+                    i18n::Language::En => format!("{spaces} spaces · {panes} panes"),
+                    i18n::Language::ZhHans => format!("{spaces} 个 space · {panes} 个 pane"),
+                },
                 Style::default().fg(theme.subtext0),
             ));
         }

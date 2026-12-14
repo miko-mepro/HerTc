@@ -278,13 +278,13 @@ impl Overlay {
     /// 建一个只有种类的浮层；具体内容由 `overlay::worktree` 的三个构造器填。
     pub fn new(kind: OverlayKind) -> Self {
         let title = match kind {
-            OverlayKind::WorktreeCreate => "new worktree",
-            OverlayKind::WorktreeOpen => "open worktree",
-            OverlayKind::WorktreeRemove => "delete worktree checkout?",
-            OverlayKind::Rename => "命名",
-            OverlayKind::Help => "keybinds",
-            OverlayKind::ConfirmClose => "Close workspace?",
-            OverlayKind::Settings => "Settings",
+            OverlayKind::WorktreeCreate => crate::i18n::text("new worktree", "新建 worktree"),
+            OverlayKind::WorktreeOpen => crate::i18n::text("open worktree", "打开 worktree"),
+            OverlayKind::WorktreeRemove => crate::i18n::text("delete worktree checkout?", "删除 worktree checkout？"),
+            OverlayKind::Rename => crate::i18n::text("rename", "重命名"),
+            OverlayKind::Help => crate::i18n::text("keybinds", "快捷键"),
+            OverlayKind::ConfirmClose => crate::i18n::text("Close workspace?", "关闭 workspace？"),
+            OverlayKind::Settings => crate::i18n::text("Settings", "设置"),
             OverlayKind::Onboarding => "hertc",
             OverlayKind::Navigator => "",
             OverlayKind::ProductAnnouncement | OverlayKind::ReleaseNotes | OverlayKind::GlobalMenu => "",
@@ -546,7 +546,7 @@ impl Overlay {
     pub fn confirm_close(request: CloseRequest, label: &str) -> Self {
         let mut overlay = Self::new(OverlayKind::ConfirmClose);
         if request.worktree_group_len() > 1 {
-            overlay.title = "Close worktree group?".to_string();
+            overlay.title = crate::i18n::text("Close worktree group?", "关闭 worktree 分组？").to_string();
         }
         overlay.close_confirm = Some(CloseConfirm {
             request,
@@ -640,11 +640,11 @@ impl Overlay {
         default_name: &str,
     ) -> Self {
         let title = match &target {
-            RenameTarget::NewWorkspace { .. } => "new workspace",
-            RenameTarget::Workspace(_) => "rename workspace",
-            RenameTarget::NewTab(_) => "new tab",
-            RenameTarget::Tab { .. } => "rename tab",
-            RenameTarget::Pane(_) => "rename pane",
+            RenameTarget::NewWorkspace { .. } => crate::i18n::text("new workspace", "新建 workspace"),
+            RenameTarget::Workspace(_) => crate::i18n::text("rename workspace", "重命名 workspace"),
+            RenameTarget::NewTab(_) => crate::i18n::text("new tab", "新建 tab"),
+            RenameTarget::Tab { .. } => crate::i18n::text("rename tab", "重命名 tab"),
+            RenameTarget::Pane(_) => crate::i18n::text("rename pane", "重命名 pane"),
         };
         let mut overlay = Self::new(OverlayKind::Rename);
         overlay.title = title.to_string();
@@ -700,7 +700,7 @@ impl Overlay {
                     None => Vec::new(),
                 };
             }
-            OverlayKind::Rename => return vec!["Enter 确认 · Esc 取消".to_string()],
+            OverlayKind::Rename => return vec![crate::i18n::text("Enter confirm · Esc cancel", "Enter 确认 · Esc 取消").to_string()],
             OverlayKind::Help | OverlayKind::Navigator | OverlayKind::Onboarding
             | OverlayKind::ReleaseNotes | OverlayKind::ProductAnnouncement => return Vec::new(),
             OverlayKind::ConfirmClose => {
@@ -709,15 +709,34 @@ impl Overlay {
                 };
                 let spaces = confirm.request.worktree_group_len();
                 let count = confirm.request.pane_count();
-                let panes = if count == 1 { "1 pane".into() } else { format!("{count} panes") };
-                let scope = if spaces > 1 { format!("{spaces} workspaces, {panes}") } else { panes };
+                let panes = match crate::i18n::language() {
+                    crate::i18n::Language::En => {
+                        if count == 1 { "1 pane".to_string() } else { format!("{count} panes") }
+                    }
+                    crate::i18n::Language::ZhHans => format!("{count} 个 pane"),
+                };
+                let scope = if spaces > 1 {
+                    match crate::i18n::language() {
+                        crate::i18n::Language::En => format!("{spaces} workspaces, {panes}"),
+                        crate::i18n::Language::ZhHans => format!("{spaces} 个 workspace，{panes}"),
+                    }
+                } else {
+                    panes
+                };
                 return vec![format!("{} — {scope}", confirm.label)];
             }
             OverlayKind::WorktreeCreate => {
                 let (Some(source), Some(path)) = (&self.source, self.checkout_preview()) else {
-                    return vec!["路径不可用".to_string(), "Esc 取消".to_string()];
+                    return vec![
+                        crate::i18n::text("path unavailable", "路径不可用").to_string(),
+                        crate::i18n::text("Esc cancel", "Esc 取消").to_string(),
+                    ];
                 };
-                vec![format!("仓库: {}", source.repo_root), format!("路径: {path}"), "Enter 创建 · Esc 取消".to_string()]
+                vec![
+                    format!("{}: {}", crate::i18n::text("repo", "仓库"), source.repo_root),
+                    format!("{}: {path}", crate::i18n::text("path", "路径")),
+                    crate::i18n::text("Enter create · Esc cancel", "Enter 创建 · Esc 取消").to_string(),
+                ]
             }
             OverlayKind::WorktreeOpen => {
                 let Some(list) = &self.list else {
@@ -725,7 +744,7 @@ impl Overlay {
                 };
                 let visible = list.visible_with_selection(height);
                 if visible.is_empty() {
-                    return vec!["（无匹配）".to_string()];
+                    return vec![crate::i18n::text("(no match)", "（无匹配）").to_string()];
                 }
                 visible
                     .into_iter()
@@ -737,12 +756,21 @@ impl Overlay {
                     return Vec::new();
                 };
                 let branch = entry.branch.as_deref().unwrap_or("(detached)");
-                let mut lines = vec![format!("路径: {}", entry.path), format!("分支: {branch}")];
+                let mut lines = vec![
+                    format!("{}: {}", crate::i18n::text("path", "路径"), entry.path),
+                    format!("{}: {branch}", crate::i18n::text("branch", "分支")),
+                ];
                 // 被拒绝的原因由 `error` 承载，正文只留操作提示。
                 if self.remove_requires_force {
-                    lines.push("再按 Enter 强制删除".to_string());
+                    lines.push(crate::i18n::text(
+                        "press Enter again to force delete",
+                        "再按 Enter 强制删除",
+                    ).to_string());
                 } else if !self.remove_blocked {
-                    lines.push("Enter 判脏并删除 · Esc 取消".to_string());
+                    lines.push(crate::i18n::text(
+                        "Enter check and delete · Esc cancel",
+                        "Enter 判脏并删除 · Esc 取消",
+                    ).to_string());
                 }
                 lines
             }
@@ -785,8 +813,8 @@ impl Overlay {
     /// 输入框的字段名，画在输入框前面。
     pub fn input_label(&self) -> &'static str {
         match self.kind {
-            OverlayKind::WorktreeCreate => "分支",
-            OverlayKind::Rename => "名称",
+            OverlayKind::WorktreeCreate => crate::i18n::text("branch", "分支"),
+            OverlayKind::Rename => crate::i18n::text("name", "名称"),
             OverlayKind::WorktreeOpen | OverlayKind::WorktreeRemove => "",
             OverlayKind::Help
             | OverlayKind::ConfirmClose

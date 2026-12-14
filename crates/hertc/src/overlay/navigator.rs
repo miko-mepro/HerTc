@@ -207,7 +207,7 @@ impl Navigator {
                     || endpoint && !rows.is_empty();
                 let mut meta = machine.status.to_owned();
                 if !endpoint && machine.stale {
-                    meta = format!("cached · {meta}");
+                    meta = format!("{} · {meta}", crate::i18n::text("cached", "缓存"));
                 }
                 if !show {
                     return None;
@@ -285,7 +285,7 @@ impl Navigator {
                     Target::Machine(machine) if machine == target => Some(row.detail.as_str()),
                     _ => None,
                 })
-                .unwrap_or("machine 已变化"),
+                .unwrap_or(crate::i18n::text("machine changed", "machine 已变化")),
         )
     }
 
@@ -498,11 +498,5 @@ fn machine_detail(label: &str, status: &str, reason: Option<&str>) -> String {
 
 /// Navigator 状态筛选与行状态共用的显示名。
 pub fn status_label(status: Attention) -> &'static str {
-    match status {
-        Attention::Blocked => "blocked",
-        Attention::Working => "working",
-        Attention::Idle => "idle",
-        Attention::Done => "done",
-        Attention::Unknown => "unknown",
-    }
+    crate::i18n::attention_label(status)
 }

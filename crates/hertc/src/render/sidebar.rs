@@ -449,8 +449,8 @@ pub fn render(
             header_style,
         );
         let sort = view_label.unwrap_or(match facts.agent_panel_sort {
-            crate::config::AgentPanelSort::Spaces => "grouped",
-            crate::config::AgentPanelSort::Priority => "priority",
+            crate::config::AgentPanelSort::Spaces => crate::i18n::text("grouped", "分组"),
+            crate::config::AgentPanelSort::Priority => crate::i18n::text("priority", "优先级"),
         });
         let width = UnicodeWidthStr::width(sort) as u16;
         if width <= sections.agents.width || view_label.is_some() {
@@ -493,7 +493,7 @@ pub fn render(
         frame.buffer_mut().set_stringn(
             agents_body.x,
             agents_body.y,
-            " no matching agents",
+            crate::i18n::text(" no matching agents", " 无匹配的 agent"),
             usize::from(agents_body.width),
             Style::default().fg(facts.theme.overlay0),
         );
@@ -1074,7 +1074,7 @@ fn draw_footer(
     };
     frame
         .buffer_mut()
-        .set_stringn(new.x, new.y, " new", usize::from(new.width), style);
+        .set_stringn(new.x, new.y, crate::i18n::text(" new", " 新建"), usize::from(new.width), style);
     let Some(menu) = menu else {
         return;
     };
@@ -1089,7 +1089,7 @@ fn draw_footer(
                 .add_modifier(Modifier::BOLD),
         );
     }
-    let text = "menu";
+    let text = crate::i18n::text("menu", "菜单");
     let width = UnicodeWidthStr::width(text).min(usize::from(menu.width));
     frame.buffer_mut().set_stringn(
         menu.x + menu.width.saturating_sub(width as u16),

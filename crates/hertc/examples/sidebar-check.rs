@@ -501,7 +501,7 @@ fn main() {
     check(
         &mut failures,
         "2.2 内置 token 逐个取值",
-        text.contains("○ 空闲 · box · 1 · build · mypane · claude")
+        text.contains("○ idle · box · 1 · build · mypane · claude")
             && text.contains("\u{1b}[1;32mBuild\u{1b}[0m")
             && text.contains("Build"),
     );

@@ -13,7 +13,9 @@ pub const WIDTH: u16 = 76;
 pub const HEIGHT: u16 = 22;
 
 /// 底部提示行。
-pub const FOOTER: &str = " ↑↓ select  tab section";
+pub fn footer() -> &'static str {
+    crate::i18n::text(" ↑↓ select  tab section", " ↑↓ 选择  tab 切换分节")
+}
 
 /// 浮层里的一行。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,10 +32,10 @@ impl Row {
     /// 返回与 `herdr 0.9.5` 一致的状态符号与状态文本。
     pub fn marker_and_status(&self) -> (&'static str, &'static str) {
         match self.status {
-            Status::Current => ("✓", "installed"),
-            Status::Outdated => ("↻", "update available"),
-            Status::NotInstalled if self.available => ("+", "available"),
-            Status::NotInstalled => ("–", "not found"),
+            Status::Current => ("✓", crate::i18n::text("installed", "已安装")),
+            Status::Outdated => ("↻", crate::i18n::text("update available", "有更新")),
+            Status::NotInstalled if self.available => ("+", crate::i18n::text("available", "可用")),
+            Status::NotInstalled => ("–", crate::i18n::text("not found", "未找到")),
         }
     }
 
@@ -205,7 +207,7 @@ impl Integrations {
         while lines.len() + 1 < height {
             lines.push(String::new());
         }
-        lines.push(FOOTER.to_string());
+        lines.push(footer().to_string());
         lines
     }
 

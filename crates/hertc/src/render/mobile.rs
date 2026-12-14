@@ -187,15 +187,9 @@ pub fn truncate_end(text: &str, max_width: usize) -> String {
     out
 }
 
-/// 状态的英文显示名，取值沿用上游 `status_text`。
+/// 状态的显示名，取值沿用上游 `status_text`。
 pub fn status_text(attention: Attention) -> &'static str {
-    match attention {
-        Attention::Blocked => "blocked",
-        Attention::Working => "working",
-        Attention::Done => "done",
-        Attention::Idle => "idle",
-        Attention::Unknown => "unknown",
-    }
+    crate::i18n::attention_label(attention)
 }
 
 /// 当前 space 的 tab 指示：`tab <标签>` 或 `tab <标签> · <序号>/<总数>`。
@@ -239,7 +233,7 @@ fn draw_header_status(buffer: &mut Buffer, layout: MobileHeader, facts: &MobileF
             area.x,
             area.y,
             area.width,
-            " no workspace",
+            crate::i18n::text(" no workspace", " 无 space"),
             Style::default().fg(theme.text).bg(theme.panel_bg),
         );
         return;
@@ -319,7 +313,7 @@ fn draw_agent_summary(buffer: &mut Buffer, area: Rect, facts: &MobileFacts<'_>) 
             area.x,
             area.y,
             area.width,
-            " no agents",
+            crate::i18n::text(" no agents", " 无 agent"),
             Style::default().fg(theme.overlay1).bg(theme.panel_bg),
         );
         return;
@@ -330,7 +324,7 @@ fn draw_agent_summary(buffer: &mut Buffer, area: Rect, facts: &MobileFacts<'_>) 
             area.x,
             area.y,
             area.width,
-            " all idle",
+            crate::i18n::text(" all idle", " 全部空闲"),
             Style::default().fg(theme.overlay1).bg(theme.panel_bg),
         );
         return;
@@ -421,7 +415,7 @@ fn draw_header_button(buffer: &mut Buffer, area: Rect, facts: &MobileFacts<'_>) 
             Style::default().fg(theme.surface_dim).bg(theme.surface0),
         );
     }
-    let label = "switch";
+    let label = crate::i18n::text("switch", "切换");
     let label_width = UnicodeWidthStr::width(label) as u16;
     let label_y = if area.height > 1 { area.y + 1 } else { area.y };
     put_text(
@@ -510,7 +504,7 @@ pub fn items(
         if agents.is_empty() {
             out.push(MobileItem {
                 lines: vec![Line::from(Span::styled(
-                    truncate_end("  no matching agents", width),
+                    truncate_end(crate::i18n::text("  no matching agents", "  无匹配的 agent"), width),
                     Style::default().fg(theme.overlay0).bg(theme.panel_bg).add_modifier(Modifier::DIM),
                 ))],
                 background: theme.panel_bg,
@@ -570,7 +564,7 @@ pub fn items(
     }
 
     out.push(section("spaces", theme));
-    out.push(action("  + new workspace", NavEntry::NewWorkspace, theme));
+    out.push(action(crate::i18n::text("  + new workspace", "  + 新建 workspace"), NavEntry::NewWorkspace, theme));
     if let Some((entries, active)) = endpoints.filter(|(entries, _)| !entries.is_empty()) {
         for entry in entries {
             let current = entry.id == *active;
@@ -589,7 +583,7 @@ pub fn items(
 
     if let Some(space) = facts.workspace.spaces.get(facts.active_space) {
         out.push(section("tabs", theme));
-        out.push(action("  + new tab", NavEntry::NewTab, theme));
+        out.push(action(crate::i18n::text("  + new tab", "  + 新建 tab"), NavEntry::NewTab, theme));
         for (index, tab) in space.tabs.iter().enumerate() {
             let target = NavEntry::Tab {
                 space: space.id.clone(),
@@ -616,7 +610,7 @@ pub fn items(
         }
     }
 
-    out.push(section("menu", theme));
+    out.push(section(crate::i18n::text("menu", "菜单"), theme));
     for item in menu.items() {
         let target = NavEntry::Menu(item.action);
         let background = entry_background(theme, selected == Some(&target), false);
@@ -981,7 +975,8 @@ fn draw_close_button(buffer: &mut Buffer, area: Rect, theme: &Palette) {
             Style::default().fg(theme.surface_dim).bg(theme.surface0),
         );
     }
-    let label_width = 5u16;
+    let label = crate::i18n::text("close", "关闭");
+    let label_width = UnicodeWidthStr::width(label) as u16;
     put_text(
         buffer,
         area
@@ -990,7 +985,7 @@ fn draw_close_button(buffer: &mut Buffer, area: Rect, theme: &Palette) {
             .saturating_add(area.width.saturating_sub(1 + label_width) / 2),
         area.y,
         area.width.saturating_sub(1),
-        "close",
+        label,
         Style::default()
             .fg(theme.overlay1)
             .bg(theme.surface0)

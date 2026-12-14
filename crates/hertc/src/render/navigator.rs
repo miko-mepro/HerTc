@@ -41,9 +41,15 @@ pub(super) fn draw(
     let text = Style::default().fg(theme.text).bg(theme.panel_bg);
     let muted = text.fg(theme.overlay0);
     let title = match state.diagnostic() {
-        Some(MachineTarget::Endpoint(_)) => " Machine diagnostics · enter connect · esc back ",
-        Some(_) => " Machine diagnostics · esc back ",
-        None => " Go to ",
+        Some(MachineTarget::Endpoint(_)) => crate::i18n::text(
+            " Machine diagnostics · enter connect · esc back ",
+            " Machine 诊断 · enter 连接 · esc 返回 ",
+        ),
+        Some(_) => crate::i18n::text(
+            " Machine diagnostics · esc back ",
+            " Machine 诊断 · esc 返回 ",
+        ),
+        None => crate::i18n::text(" Go to ", " 跳转到 "),
     };
     let block = Block::bordered()
         .style(Style::default().bg(theme.panel_bg))
@@ -84,10 +90,13 @@ pub(super) fn draw(
         if search > 0 {
             let field = ScreenRect::new(inner.x, inner.y, inner.width, 1);
             let count = rows.iter().filter(|row| row.status.is_some()).count();
-            let count = format!(
-                "{count} {}",
-                if count == 1 { "terminal" } else { "terminals" }
-            );
+            let count = match crate::i18n::language() {
+                crate::i18n::Language::En => format!(
+                    "{count} {}",
+                    if count == 1 { "terminal" } else { "terminals" }
+                ),
+                crate::i18n::Language::ZhHans => format!("{count} 个 terminal"),
+            };
             let count_width = count.width().min(usize::from(field.width));
             let search_width = field.width.saturating_sub(count_width as u16 + 1);
             let label = if state.search_focused() {
@@ -95,7 +104,11 @@ pub(super) fn draw(
             } else if let Some(filter) = state.filter_label() {
                 format!(" / {filter}")
             } else if state.query().value().is_empty() {
-                " / search agents and terminals".to_owned()
+                crate::i18n::text(
+                    " / search agents and terminals",
+                    " / 搜索 agent 和 terminal",
+                )
+                .to_owned()
             } else {
                 format!(" / {}", state.query().value())
             };
@@ -120,7 +133,10 @@ pub(super) fn draw(
             buf.set_stringn(
                 inner.x,
                 list_y,
-                " No matching agents or terminals",
+                crate::i18n::text(
+                    " No matching agents or terminals",
+                    " 无匹配的 agent 或 terminal",
+                ),
                 usize::from(row_width),
                 muted,
             );
@@ -283,9 +299,15 @@ pub(super) fn draw(
         }
         if footer > 0 {
             let footer = if state.search_focused() {
-                " search type · move ↑↓/ctrl+n/p · open enter · back esc"
+                crate::i18n::text(
+                    " search type · move ↑↓/ctrl+n/p · open enter · back esc",
+                    " 输入搜索 · 移动 ↑↓/ctrl+n/p · 打开 enter · 返回 esc",
+                )
             } else {
-                " ↑↓/j/k rows · ←→ workspace · / search · a/b/w/i/d filter · enter open · esc close"
+                crate::i18n::text(
+                    " ↑↓/j/k rows · ←→ workspace · / search · a/b/w/i/d filter · enter open · esc close",
+                    " ↑↓/j/k 行 · ←→ workspace · / 搜索 · a/b/w/i/d 过滤 · enter 打开 · esc 关闭",
+                )
             };
             buf.set_stringn(
                 inner.x,

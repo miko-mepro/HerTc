@@ -502,7 +502,7 @@ fn main() {
     check(
         &mut failures,
         "3.4 无匹配时提示且确认不产生请求",
-        no_match.body().join("").contains("无匹配")
+        no_match.body().join("").contains("(no match)")
             && matches!(press(&mut no_match, KeyCode::Enter), OverlayOutcome::None),
     );
 
@@ -522,7 +522,7 @@ fn main() {
         "3.4 脏结果进入二次确认",
         matches!(dirty.resolve_dirty(true), OverlayOutcome::None)
             && dirty.error().is_some()
-            && dirty.body().join("").contains("强制删除"),
+            && dirty.body().join("").contains("force delete"),
     );
     match press(&mut dirty, KeyCode::Enter) {
         OverlayOutcome::Apply(ApplyRequest {
@@ -739,7 +739,7 @@ fn main() {
     check(
         &mut failures,
         "3.1 新建 tab 的标题",
-        new_tab.title() == "new tab" && new_tab.input_label() == "名称",
+        new_tab.title() == "new tab" && new_tab.input_label() == "name",
     );
     let tab_overlay = Overlay::rename(
         RenameTarget::Tab {
@@ -1345,6 +1345,7 @@ fn main() {
 
         let mut settings = Overlay::settings(&config);
         let forward = press_char(&mut settings, 'l');
+        let forward_indicators = press_char(&mut settings, 'l');
         let choice = usize::from(config.ui.status_indicators == StatusIndicatorStyle::Dots);
         let edit = if choice == 1 {
             ConfigEdit::StatusIndicators(StatusIndicatorStyle::Symbols)
@@ -1360,17 +1361,20 @@ fn main() {
             &mut failures,
             "7.1 Indicators 应用后保留分节与选中项",
             forward == OverlayOutcome::SettingsSectionChanged
+                && forward_indicators == OverlayOutcome::SettingsSectionChanged
                 && save == OverlayOutcome::SettingsEdit(edit)
                 && state.section() == SettingsSection::Indicators
                 && state.current_index() == choice
                 && state.selected_index() == choice,
         );
         let previous = settings.handle_key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT));
+        let previous_theme = settings.handle_key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT));
         let preview = settings.select_settings_row(original + 1);
         check(
             &mut failures,
             "7.1 BackTab 切回 Theme，点击预览后按 Enter 应用",
             previous == OverlayOutcome::SettingsSectionChanged
+                && previous_theme == OverlayOutcome::SettingsSectionChanged
                 && preview == OverlayOutcome::None
                 && settings.settings_state().unwrap().preview_theme() == Some("gruvbox")
                 && press(&mut settings, KeyCode::Enter)

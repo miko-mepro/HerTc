@@ -6,6 +6,7 @@ use ratatui::text::Line;
 use ratatui::widgets::{Paragraph, Widget, Wrap};
 
 use super::*;
+use crate::i18n;
 use crate::overlay::overlay::ReleaseOverlay;
 use crate::release_notes::ReleaseContent;
 use crate::render::theme::Palette;
@@ -57,13 +58,13 @@ fn lines<'a>(content: &'a ReleaseContent, theme: &Palette) -> Vec<Line<'a>> {
         out.push(Line::from(vec![
             Span::raw(" "),
             Span::styled("●", accent.add_modifier(Modifier::BOLD)),
-            Span::styled(" update ready", base.add_modifier(Modifier::BOLD)),
+            Span::styled(i18n::text(" update ready", " 更新就绪"), base.add_modifier(Modifier::BOLD)),
         ]));
         if let Some(command) = update_install_command {
             out.push(Line::from(vec![
-                Span::styled(" detach, run ", base),
+                Span::styled(i18n::text(" detach, run ", " 先脱离，运行 "), base),
                 Span::styled(command.as_str(), code),
-                Span::styled(", then run hertc again to reconnect", base),
+                Span::styled(i18n::text(", then run hertc again to reconnect", "，再运行 hertc 重新连接"), base),
             ]));
         }
         out.push(Line::default());
@@ -122,17 +123,21 @@ pub(super) fn draw(
         return hits;
     }
     let (title, subtitle) = match release.content.as_ref() {
-        ReleaseContent::ProductAnnouncement { title, version, .. } => {
-            (title.clone(), format!("product announcement · v{version}"))
-        }
+        ReleaseContent::ProductAnnouncement { title, version, .. } => (
+            title.clone(),
+            format!(
+                "{} · v{version}",
+                i18n::text("product announcement", "产品公告")
+            ),
+        ),
         ReleaseContent::ReleaseNotes {
             version, preview, ..
         } => (
             format!("v{}", version.strip_prefix('v').unwrap_or(version)),
             if *preview {
-                "update ready"
+                i18n::text("update ready", "更新就绪")
             } else {
-                "what's new in this release"
+                i18n::text("what's new in this release", "本版新内容")
             }
             .to_owned(),
         ),
@@ -153,7 +158,7 @@ pub(super) fn draw(
         inner.width - 2,
         base.fg(theme.overlay1),
     );
-    let close = " esc close ";
+    let close = i18n::text(" esc close ", " esc 关闭 ");
     hits.cancel = Rect {
         x: inner.right() - close.len() as u16,
         y: inner.y,
@@ -200,10 +205,10 @@ pub(super) fn draw(
     let muted = base.fg(theme.overlay0);
     let text = base.fg(theme.text);
     Line::from(vec![
-        Span::styled(" scroll ", muted),
-        Span::styled("wheel ↑↓", text),
-        Span::styled("  ·  close", muted),
-        Span::styled(" esc / enter ", text),
+        Span::styled(i18n::text(" scroll ", " 滚动 "), muted),
+        Span::styled(i18n::text("wheel ↑↓", "滚轮 ↑↓"), text),
+        Span::styled(i18n::text("  ·  close", "  ·  关闭"), muted),
+        Span::styled(i18n::text(" esc / enter ", " esc / enter "), text),
     ])
     .render(
         ScreenRect::new(inner.x, inner.bottom() - 1, inner.width, 1),

@@ -10,6 +10,7 @@ pub mod endpoint;
 pub mod git;
 pub mod graphics;
 pub mod host;
+pub mod i18n;
 pub mod input;
 pub mod integration;
 pub mod notification;

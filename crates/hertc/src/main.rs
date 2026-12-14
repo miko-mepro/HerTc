@@ -1684,6 +1684,7 @@ async fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    hertc::i18n::set_language(config.ui.language);
     let connection =
         match session::connect_or_start(session_name, remote, config.autostart).await {
             Ok(connection) => connection,
@@ -3745,6 +3746,7 @@ fn apply_reload(
     match reload {
         Reload::Unchanged => false,
         Reload::Applied(next, diagnostics) => {
+            hertc::i18n::set_language(next.ui.language);
             let (next_theme, theme_lines) = hertc::render::theme::resolve_effective_theme(
                 &next.theme,
                 appearance,
@@ -5144,6 +5146,9 @@ fn apply_settings_outcome(
                         overlay.mark_settings_saved();
                         overlay.set_error(None);
                         *reload = true;
+                        if let config::ConfigEdit::Language(language) = edit {
+                            hertc::i18n::set_language(language);
+                        }
                         if matches!(edit, config::ConfigEdit::Theme(_)) {
                             integration.close();
                             overlays.close(router);

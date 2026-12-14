@@ -89,6 +89,10 @@ fn apply_edit(content: &mut String, edit: ConfigEdit<'_>) -> Result<(), String> 
             upsert_section_value(content, section, "delivery", value)?;
             remove_section_key(content, section, "enabled")
         }
+        ConfigEdit::Language(language) => {
+            let value = format!("\"{}\"", language.as_str());
+            upsert_section_value(content, &["ui"], "language", &value)
+        }
     }
 }
 

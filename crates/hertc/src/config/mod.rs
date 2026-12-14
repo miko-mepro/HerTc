@@ -167,6 +167,8 @@ pub enum ConfigEdit<'a> {
     Sound(bool),
     /// toast 投递通道。
     ToastDelivery(ToastDelivery),
+    /// 界面文字的语言。
+    Language(crate::i18n::Language),
 }
 
 /// 一条 `[[keys.command]]`：一个组合键与它执行的命令。
@@ -411,6 +413,8 @@ pub struct Ui {
     pub agent_panel_sort: AgentPanelSort,
     /// 状态标记的图形档位。
     pub status_indicators: StatusIndicatorStyle,
+    /// 界面文字的语言（`ui.language`）；没写该键时跟随环境。
+    pub language: crate::i18n::Language,
 }
 
 impl Default for Ui {
@@ -450,6 +454,7 @@ impl Default for Ui {
             sidebar_start_collapsed: false,
             agent_panel_sort: AgentPanelSort::Spaces,
             status_indicators: StatusIndicatorStyle::Dots,
+            language: crate::i18n::Language::detect(),
         }
     }
 }
@@ -1220,6 +1225,14 @@ fn read_ui(
                     key: "ui.status_indicators".to_string(),
                     line: line_of(text, key),
                     message: "必须是 dots 或 symbols".to_string(),
+                }),
+            },
+            "language" => match value.as_str().and_then(crate::i18n::Language::parse) {
+                Some(language) => ui.language = language,
+                None => diagnostics.push(Diagnostic {
+                    key: "ui.language".to_string(),
+                    line: line_of(text, key),
+                    message: "必须是 en 或 zh-Hans".to_string(),
                 }),
             },
             "toast" => read_toast(text, value, &mut ui.toast, diagnostics),

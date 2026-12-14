@@ -4,6 +4,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent,
 use ratatui::layout::Rect as ScreenRect;
 
 use super::*;
+use crate::i18n;
 use crate::overlay::overlay::OverlayOutcome;
 use crate::render::{layout, theme::Palette};
 use crate::worktree::model::Source;
@@ -53,11 +54,11 @@ pub(super) fn draw(buf: &mut Buffer, overlay: &Overlay, screen: Rect, theme: &Pa
     let last = inner.height - 1;
     let (label, width, progress, status_row) = match overlay.kind() {
         _ if overlay.worktree_busy && overlay.worktree_source().is_none() => {
-            ("", 0, "opening…", last.saturating_sub(1))
+            ("", 0, i18n::text("opening…", "打开中…"), last.saturating_sub(1))
         }
         OverlayKind::WorktreeOpen => {
             draw_list(buf, overlay, inner, &mut targets, &mut hits.editor_cursor, theme);
-            (" ↵ open ", 10, "opening…", last.saturating_sub(2).max(1))
+            (i18n::text(" ↵ open ", " ↵ 打开 "), 10, i18n::text("opening…", "打开中…"), last.saturating_sub(2).max(1))
         }
         OverlayKind::WorktreeCreate => {
             let compact = inner.height < 10;
@@ -67,7 +68,7 @@ pub(super) fn draw(buf: &mut Buffer, overlay: &Overlay, screen: Rect, theme: &Pa
                 if offset < last { write_line(buf, inner.x, inner.y + offset, text, inner.width, style); }
             };
             if let Some(source) = overlay.worktree_source() {
-                line(buf, field - 1, &format!(" branch   {}", source.repo_root), normal.fg(theme.overlay0));
+                line(buf, field - 1, &format!(" {}   {}", i18n::text("branch", "分支"), source.repo_root), normal.fg(theme.overlay0));
             }
             if field < last && let Some(input) = overlay.input() {
                 let y = inner.y + field;
@@ -76,21 +77,25 @@ pub(super) fn draw(buf: &mut Buffer, overlay: &Overlay, screen: Rect, theme: &Pa
                 hits.editor_cursor = draw_editor(buf, ScreenRect::new(inner.x + 1, y, inner.width - 1, 1), input, style);
             }
             line(buf, checkout, " checkout", normal.fg(theme.overlay0));
-            let preview = overlay.checkout_preview().unwrap_or_else(|| "路径不可用".into());
+            let preview = overlay.checkout_preview().unwrap_or_else(|| i18n::text("path unavailable", "路径不可用").into());
             line(buf, checkout + 1, &format!(" {preview}"), normal.fg(theme.subtext0));
-            (" ↵ create and open ", 20, "creating…", last.saturating_sub(1))
+            (i18n::text(" ↵ create and open ", " ↵ 创建并打开 "), 20, i18n::text("creating…", "创建中…"), last.saturating_sub(1))
         }
         _ => {
             if let Some(entry) = overlay.remove_entry() {
-                let details = [" This removes the checkout folder:".to_owned(), format!(" {}", entry.path),
+                let details = [i18n::text(" This removes the checkout folder:", " 这会删除 checkout 目录：").to_owned(), format!(" {}", entry.path),
                     format!(" {}   {}", entry.label(), entry.status_label())];
                 for (i, detail) in details.iter().enumerate() {
                     let row = i as u16 + 1;
                     if row < last { write_line(buf, inner.x, inner.y + row, detail, inner.width, normal); }
                 }
             }
-            let label = if targets.force { " ↵ delete anyway " } else { " ↵ remove " };
-            (label, 18, "removing…", 5.min(last.saturating_sub(1)))
+            let label = if targets.force {
+                i18n::text(" ↵ delete anyway ", " ↵ 强制删除 ")
+            } else {
+                i18n::text(" ↵ remove ", " ↵ 删除 ")
+            };
+            (label, 18, i18n::text("removing…", "删除中…"), 5.min(last.saturating_sub(1)))
         }
     };
     if overlay.worktree_busy { hits.editor_cursor = None; }
@@ -108,7 +113,7 @@ pub(super) fn draw(buf: &mut Buffer, overlay: &Overlay, screen: Rect, theme: &Pa
         let foreground = if removing { theme.fill_foreground() } else { theme.accent_foreground() };
         settings_button(buf, hits.confirm, label, bold.fg(foreground).bg(accent));
     }
-    settings_button(buf, hits.cancel, " esc cancel ", bold.bg(theme.surface0));
+    settings_button(buf, hits.cancel, i18n::text(" esc cancel ", " esc 取消 "), bold.bg(theme.surface0));
     hits.worktree = Some(targets);
     hits
 }
@@ -118,8 +123,16 @@ fn draw_list(buf: &mut Buffer, overlay: &Overlay, inner: ScreenRect, hits: &mut 
     let Some((list, entries)) = overlay.worktree_list() else { return; };
     if inner.height < 3 { return; }
     let filtered = list.filtered_indices();
-    let count = if filtered.len() == entries.len() { format!("{} checkouts", entries.len()) }
-        else { format!("{}/{} checkouts", filtered.len(), entries.len()) };
+    let count = match i18n::language() {
+        i18n::Language::En => {
+            if filtered.len() == entries.len() { format!("{} checkouts", entries.len()) }
+            else { format!("{}/{} checkouts", filtered.len(), entries.len()) }
+        }
+        i18n::Language::ZhHans => {
+            if filtered.len() == entries.len() { format!("{} 个 checkout", entries.len()) }
+            else { format!("{}/{} 个 checkout", filtered.len(), entries.len()) }
+        }
+    };
     let search = ScreenRect::new(inner.x, inner.y + 1, inner.width, 1);
     hits.search = layout::from_ratatui(search);
     let normal = Style::default().fg(theme.text).bg(theme.panel_bg);
@@ -130,7 +143,7 @@ fn draw_list(buf: &mut Buffer, overlay: &Overlay, inner: ScreenRect, hits: &mut 
         write_line(buf, search.x, search.y, " / ", left, normal);
         *cursor = draw_editor(buf, ScreenRect::new(search.x + 3, search.y, left.saturating_sub(4), 1), input, normal);
     } else {
-        write_line(buf, search.x, search.y, " / filter worktrees", left, muted);
+        write_line(buf, search.x, search.y, i18n::text(" / filter worktrees", " / 过滤 worktree"), left, muted);
     }
     write_line(buf, search.x + left, search.y, &count, count_width, muted);
     if inner.height < 5 { return; }
@@ -157,7 +170,7 @@ fn draw_list(buf: &mut Buffer, overlay: &Overlay, inner: ScreenRect, hits: &mut 
         }
         hits.rows.push((layout::from_ratatui(rect), entry.path.clone()));
     }
-    if filtered.is_empty() { write_line(buf, inner.x, y, " no matching worktrees", inner.width, muted); }
+    if filtered.is_empty() { write_line(buf, inner.x, y, i18n::text(" no matching worktrees", " 无匹配的 worktree"), inner.width, muted); }
 }
 
 pub(super) fn mouse(frame: &OverlayHits, overlay: &mut Overlay, mouse: &MouseEvent) -> OverlayOutcome {

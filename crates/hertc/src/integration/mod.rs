@@ -107,9 +107,9 @@ impl Status {
     /// 浮层里的状态文本。
     pub fn text(self) -> &'static str {
         match self {
-            Status::NotInstalled => "not installed",
-            Status::Current => "up to date",
-            Status::Outdated => "outdated",
+            Status::NotInstalled => crate::i18n::text("not installed", "未安装"),
+            Status::Current => crate::i18n::text("up to date", "已是最新"),
+            Status::Outdated => crate::i18n::text("outdated", "已过期"),
         }
     }
 }

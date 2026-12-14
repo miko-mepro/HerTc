@@ -3,57 +3,61 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::config::{Config, ConfigEdit, StatusIndicatorStyle, ToastDelivery};
-use crate::input::keys::Combo;
 use crate::host::HostAppearance;
+use crate::i18n::{self, Language};
+use crate::input::keys::Combo;
 use crate::render::theme::{THEME_NAMES, effective_theme_name};
 
-const INDICATORS: [(&str, ConfigEdit<'static>); 2] = [
+/// 一节里的选项：英文文案、中文文案与保存值。
+type Choice = (&'static str, &'static str, ConfigEdit<'static>);
+
+const INDICATORS: [Choice; 2] = [
     (
         "color dots  ● ● ● ○ ·",
+        "彩色圆点  ● ● ● ○ ·",
         ConfigEdit::StatusIndicators(StatusIndicatorStyle::Dots),
     ),
     (
         "distinct symbols  × ◐ ✓ ○ ·",
+        "区分符号  × ◐ ✓ ○ ·",
         ConfigEdit::StatusIndicators(StatusIndicatorStyle::Symbols),
     ),
 ];
-const SOUND: [(&str, ConfigEdit<'static>); 2] = [
-    ("on", ConfigEdit::Sound(true)),
-    ("off", ConfigEdit::Sound(false)),
+const SOUND: [Choice; 2] = [
+    ("on", "开", ConfigEdit::Sound(true)),
+    ("off", "关", ConfigEdit::Sound(false)),
 ];
-const TOAST: [(&str, ConfigEdit<'static>); 4] = [
-    ("off", ConfigEdit::ToastDelivery(ToastDelivery::Off)),
+const TOAST: [Choice; 4] = [
+    ("off", "关闭", ConfigEdit::ToastDelivery(ToastDelivery::Off)),
     (
         "inside herdr",
+        "在 herdr 内",
         ConfigEdit::ToastDelivery(ToastDelivery::Herdr),
     ),
     (
         "via terminal",
+        "经终端",
         ConfigEdit::ToastDelivery(ToastDelivery::Terminal),
     ),
-    ("via system", ConfigEdit::ToastDelivery(ToastDelivery::System)),
+    (
+        "via system",
+        "经系统",
+        ConfigEdit::ToastDelivery(ToastDelivery::System),
+    ),
 ];
 
-const INDICATOR_LABELS: [&str; INDICATORS.len()] = labels(&INDICATORS);
-const SOUND_LABELS: [&str; SOUND.len()] = labels(&SOUND);
-const TOAST_LABELS: [&str; TOAST.len()] = labels(&TOAST);
-
-const fn labels<const N: usize>(
-    choices: &[(&'static str, ConfigEdit<'static>); N],
-) -> [&'static str; N] {
-    let mut labels = [""; N];
-    let mut index = 0;
-    while index < N {
-        labels[index] = choices[index].0;
-        index += 1;
-    }
-    labels
-}
-
-fn choice_index(choices: &[(&str, ConfigEdit<'static>)], current: ConfigEdit<'static>) -> usize {
+/// 一节选项的当前语言文案。
+fn labels(choices: &[Choice]) -> Vec<&'static str> {
     choices
         .iter()
-        .position(|&(_, edit)| edit == current)
+        .map(|&(en, zh, _)| i18n::text(en, zh))
+        .collect()
+}
+
+fn choice_index(choices: &[Choice], current: ConfigEdit<'static>) -> usize {
+    choices
+        .iter()
+        .position(|&(_, _, edit)| edit == current)
         .expect("Settings 选项覆盖所有配置值")
 }
 
@@ -66,6 +70,7 @@ fn theme_index(config: &Config, appearance: Option<HostAppearance>) -> usize {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsSection {
     Theme,
+    Language,
     Indicators,
     Sound,
     Toast,
@@ -74,8 +79,9 @@ pub enum SettingsSection {
 
 impl SettingsSection {
     /// 绘制与切节使用的顺序。
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Theme,
+        Self::Language,
         Self::Indicators,
         Self::Sound,
         Self::Toast,
@@ -85,11 +91,12 @@ impl SettingsSection {
     /// 分节的显示名。
     pub fn label(self) -> &'static str {
         match self {
-            Self::Theme => "theme",
-            Self::Indicators => "indicators",
-            Self::Sound => "sound",
-            Self::Toast => "toasts",
-            Self::Integrations => "integrations",
+            Self::Theme => i18n::text("theme", "主题"),
+            Self::Language => i18n::text("language", "语言"),
+            Self::Indicators => i18n::text("indicators", "指示器"),
+            Self::Sound => i18n::text("sound", "声音"),
+            Self::Toast => i18n::text("toasts", "通知"),
+            Self::Integrations => i18n::text("integrations", "集成"),
         }
     }
 
@@ -125,6 +132,10 @@ impl Settings {
     pub fn new(config: &Config) -> Self {
         let applied = SettingsSection::ALL.map(|section| match section {
             SettingsSection::Theme => theme_index(config, None),
+            SettingsSection::Language => Language::ALL
+                .iter()
+                .position(|&item| item == config.ui.language)
+                .unwrap_or(0),
             SettingsSection::Indicators => choice_index(
                 &INDICATORS,
                 ConfigEdit::StatusIndicators(config.ui.status_indicators),
@@ -169,13 +180,14 @@ impl Settings {
     }
 
     /// 当前节的配置选项，Integrations 的行由其状态提供。
-    pub fn items(&self) -> &'static [&'static str] {
+    pub fn items(&self) -> Vec<&'static str> {
         match self.section {
-            SettingsSection::Theme => THEME_NAMES,
-            SettingsSection::Indicators => &INDICATOR_LABELS,
-            SettingsSection::Sound => &SOUND_LABELS,
-            SettingsSection::Toast => &TOAST_LABELS,
-            SettingsSection::Integrations => &[],
+            SettingsSection::Theme => THEME_NAMES.to_vec(),
+            SettingsSection::Language => Language::ALL.iter().map(|item| item.label()).collect(),
+            SettingsSection::Indicators => labels(&INDICATORS),
+            SettingsSection::Sound => labels(&SOUND),
+            SettingsSection::Toast => labels(&TOAST),
+            SettingsSection::Integrations => Vec::new(),
         }
     }
 
@@ -262,9 +274,10 @@ impl Settings {
         let index = self.selected_index();
         match self.section {
             SettingsSection::Theme => ConfigEdit::Theme(THEME_NAMES[index]),
-            SettingsSection::Indicators => INDICATORS[index].1,
-            SettingsSection::Sound => SOUND[index].1,
-            SettingsSection::Toast => TOAST[index].1,
+            SettingsSection::Language => ConfigEdit::Language(Language::ALL[index]),
+            SettingsSection::Indicators => INDICATORS[index].2,
+            SettingsSection::Sound => SOUND[index].2,
+            SettingsSection::Toast => TOAST[index].2,
             SettingsSection::Integrations => unreachable!("Integrations 单独处理按键"),
         }
     }

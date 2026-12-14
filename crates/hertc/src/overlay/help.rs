@@ -6,6 +6,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Wrap};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
+use crate::i18n;
 use crate::render::theme::Palette;
 
 use crate::input::keys::{Action, KeyMap};
@@ -25,62 +26,62 @@ pub struct HelpLayout {
 }
 
 /// `global` 组中 `prefix mode` 之后的行，顺序同上游 help。
-const GLOBAL: &[(Action, &str)] = &[
-    (Action::Help, "keybinds"),
-    (Action::Settings, "settings"),
-    (Action::Detach, "detach"),
-    (Action::ReloadConfig, "reload config"),
-    (Action::OpenNotificationTarget, "open notification target"),
+const GLOBAL: &[(Action, &str, &str)] = &[
+    (Action::Help, "keybinds", "快捷键"),
+    (Action::Settings, "settings", "设置"),
+    (Action::Detach, "detach", "脱离"),
+    (Action::ReloadConfig, "reload config", "重载配置"),
+    (Action::OpenNotificationTarget, "open notification target", "打开通知目标"),
 ];
 
 /// `workspaces / tabs` 组的行，顺序同上游 help，只保留已实现的动作。
-const WORKSPACES: &[(Action, &str)] = &[
-    (Action::WorkspacePicker, "workspace navigation"),
-    (Action::OpenNavigator, "session navigator"),
-    (Action::NewWorkspace, "new workspace"),
-    (Action::NewWorktree, "new worktree"),
-    (Action::OpenWorktree, "open worktree"),
-    (Action::RemoveWorktree, "delete worktree checkout"),
-    (Action::RenameWorkspace, "rename workspace"),
-    (Action::CloseWorkspace, "close workspace"),
-    (Action::PreviousWorkspace, "previous workspace"),
-    (Action::NextWorkspace, "next workspace"),
-    (Action::SwitchWorkspace(1), "switch workspace 1-9"),
-    (Action::PreviousAgent, "previous agent"),
-    (Action::NextAgent, "next agent"),
-    (Action::FocusAgent(1), "focus agent 1-9"),
-    (Action::NewTab, "new tab"),
-    (Action::RenameTab, "rename tab"),
-    (Action::PreviousTab, "previous tab"),
-    (Action::NextTab, "next tab"),
-    (Action::MoveTabPrevious, "move tab left"),
-    (Action::MoveTabNext, "move tab right"),
-    (Action::SwitchTab(1), "switch tab 1-9"),
-    (Action::CloseTab, "close tab"),
+const WORKSPACES: &[(Action, &str, &str)] = &[
+    (Action::WorkspacePicker, "workspace navigation", "workspace 导航"),
+    (Action::OpenNavigator, "session navigator", "session 导航器"),
+    (Action::NewWorkspace, "new workspace", "新建 workspace"),
+    (Action::NewWorktree, "new worktree", "新建 worktree"),
+    (Action::OpenWorktree, "open worktree", "打开 worktree"),
+    (Action::RemoveWorktree, "delete worktree checkout", "删除 worktree checkout"),
+    (Action::RenameWorkspace, "rename workspace", "重命名 workspace"),
+    (Action::CloseWorkspace, "close workspace", "关闭 workspace"),
+    (Action::PreviousWorkspace, "previous workspace", "上一个 workspace"),
+    (Action::NextWorkspace, "next workspace", "下一个 workspace"),
+    (Action::SwitchWorkspace(1), "switch workspace 1-9", "切换到 workspace 1-9"),
+    (Action::PreviousAgent, "previous agent", "上一个 agent"),
+    (Action::NextAgent, "next agent", "下一个 agent"),
+    (Action::FocusAgent(1), "focus agent 1-9", "聚焦 agent 1-9"),
+    (Action::NewTab, "new tab", "新建 tab"),
+    (Action::RenameTab, "rename tab", "重命名 tab"),
+    (Action::PreviousTab, "previous tab", "上一个 tab"),
+    (Action::NextTab, "next tab", "下一个 tab"),
+    (Action::MoveTabPrevious, "move tab left", "tab 左移"),
+    (Action::MoveTabNext, "move tab right", "tab 右移"),
+    (Action::SwitchTab(1), "switch tab 1-9", "切换到 tab 1-9"),
+    (Action::CloseTab, "close tab", "关闭 tab"),
 ];
 
 /// `panes` 组的行，顺序同上游 help，只保留已实现的动作。
-const PANES: &[(Action, &str)] = &[
-    (Action::SplitVertical, "split vertical"),
-    (Action::SplitHorizontal, "split horizontal"),
-    (Action::ClosePane, "close pane"),
-    (Action::RenamePane, "rename pane"),
-    (Action::EditScrollback, "edit scrollback"),
-    (Action::CopyMode, "copy mode"),
-    (Action::Zoom, "zoom pane"),
-    (Action::EnterResizeMode, "resize mode"),
-    (Action::ResizePaneLeft, "resize pane left"),
-    (Action::ResizePaneDown, "resize pane down"),
-    (Action::ResizePaneUp, "resize pane up"),
-    (Action::ResizePaneRight, "resize pane right"),
-    (Action::ToggleSidebar, "toggle sidebar"),
-    (Action::FocusPaneLeft, "focus pane left"),
-    (Action::FocusPaneDown, "focus pane down"),
-    (Action::FocusPaneUp, "focus pane up"),
-    (Action::FocusPaneRight, "focus pane right"),
-    (Action::CyclePaneNext, "cycle pane next"),
-    (Action::CyclePanePrevious, "cycle pane previous"),
-    (Action::LastPane, "last pane"),
+const PANES: &[(Action, &str, &str)] = &[
+    (Action::SplitVertical, "split vertical", "垂直分屏"),
+    (Action::SplitHorizontal, "split horizontal", "水平分屏"),
+    (Action::ClosePane, "close pane", "关闭 pane"),
+    (Action::RenamePane, "rename pane", "重命名 pane"),
+    (Action::EditScrollback, "edit scrollback", "编辑 scrollback"),
+    (Action::CopyMode, "copy mode", "copy 模式"),
+    (Action::Zoom, "zoom pane", "zoom pane"),
+    (Action::EnterResizeMode, "resize mode", "调整模式"),
+    (Action::ResizePaneLeft, "resize pane left", "调整 pane 左"),
+    (Action::ResizePaneDown, "resize pane down", "调整 pane 下"),
+    (Action::ResizePaneUp, "resize pane up", "调整 pane 上"),
+    (Action::ResizePaneRight, "resize pane right", "调整 pane 右"),
+    (Action::ToggleSidebar, "toggle sidebar", "收起/展开侧栏"),
+    (Action::FocusPaneLeft, "focus pane left", "聚焦左侧 pane"),
+    (Action::FocusPaneDown, "focus pane down", "聚焦下方 pane"),
+    (Action::FocusPaneUp, "focus pane up", "聚焦上方 pane"),
+    (Action::FocusPaneRight, "focus pane right", "聚焦右侧 pane"),
+    (Action::CyclePaneNext, "cycle pane next", "下一个 pane"),
+    (Action::CyclePanePrevious, "cycle pane previous", "上一个 pane"),
+    (Action::LastPane, "last pane", "上一个 pane"),
 ];
 
 /// 从生效的键位表生成各组帮助条目。
@@ -92,44 +93,44 @@ pub fn groups(map: &KeyMap) -> Vec<HelpGroup> {
         .map(|combo| combo.label())
         .collect::<Vec<_>>()
         .join(" / ");
-    global.push((prefix_keys, "prefix mode".to_string()));
-    global.extend(GLOBAL.iter().map(|(action, label)| {
-        (key_label(map, *action), (*label).to_string())
+    global.push((prefix_keys, i18n::text("prefix mode", "前缀模式").to_string()));
+    global.extend(GLOBAL.iter().map(|&(action, en, zh)| {
+        (key_label(map, action), i18n::text(en, zh).to_string())
     }));
 
     let navigate = |action| {
         let labels: Vec<_> = map.navigate(action).iter().map(|combo| combo.label()).collect();
-        if labels.is_empty() { "unset".to_owned() } else { labels.join(" / ") }
+        if labels.is_empty() { unset_label() } else { labels.join(" / ") }
     };
     let mut groups = vec![
         HelpGroup {
-            title: "global",
+            title: i18n::text("global", "全局"),
             entries: global,
         },
         HelpGroup {
-            title: "navigation",
+            title: i18n::text("navigation", "导航"),
             entries: vec![
-                ("esc".into(), "back".into()),
-                (format!("{} / {}", navigate(Action::PreviousWorkspace), navigate(Action::NextWorkspace)), "workspace list".into()),
-                (format!("{} / {} / {} / {} / left / right", navigate(Action::FocusPaneLeft), navigate(Action::FocusPaneDown), navigate(Action::FocusPaneUp), navigate(Action::FocusPaneRight)), "move focus".into()),
-                ("tab / shift+tab".into(), "cycle pane".into()),
-                ("enter".into(), "open workspace".into()),
-                ("1..9".into(), "switch workspace".into()),
+                ("esc".into(), i18n::text("back", "返回").into()),
+                (format!("{} / {}", navigate(Action::PreviousWorkspace), navigate(Action::NextWorkspace)), i18n::text("workspace list", "workspace 列表").into()),
+                (format!("{} / {} / {} / {} / left / right", navigate(Action::FocusPaneLeft), navigate(Action::FocusPaneDown), navigate(Action::FocusPaneUp), navigate(Action::FocusPaneRight)), i18n::text("move focus", "移动焦点").into()),
+                ("tab / shift+tab".into(), i18n::text("cycle pane", "循环切换 pane").into()),
+                ("enter".into(), i18n::text("open workspace", "打开 workspace").into()),
+                ("1..9".into(), i18n::text("switch workspace", "切换 workspace").into()),
             ],
         },
         HelpGroup {
-            title: "workspaces / tabs",
+            title: i18n::text("workspaces / tabs", "workspaces / tabs"),
             entries: table(map, WORKSPACES),
         },
         HelpGroup {
-            title: "panes",
+            title: i18n::text("panes", "panes"),
             entries: table(map, PANES),
         },
     ];
     let commands = command_entries(map);
     if !commands.is_empty() {
         groups.push(HelpGroup {
-            title: "custom",
+            title: i18n::text("custom", "自定义"),
             entries: commands,
         });
     }
@@ -148,7 +149,7 @@ fn command_entries(map: &KeyMap) -> Vec<(String, String)> {
                 .description
                 .clone()
                 .filter(|text| !text.trim().is_empty())
-                .unwrap_or_else(|| "custom command".into());
+                .unwrap_or_else(|| i18n::text("custom command", "自定义命令").into());
             Some((key, label))
         })
         .collect()
@@ -194,7 +195,7 @@ pub fn layout(map: &KeyMap, query: &str, width: u16) -> HelpLayout {
         }
     }
     if lines.is_empty() {
-        lines.push(" no matching keybinds".into());
+        lines.push(i18n::text(" no matching keybinds", " 无匹配的快捷键").into());
     }
     HelpLayout { total_rows: lines.len(), lines }
 }
@@ -225,7 +226,7 @@ pub fn paragraph(map: &KeyMap, query: &str, theme: &Palette) -> Paragraph<'stati
         .map(|(key, _)| key.width()).max().unwrap_or(0);
     let mut lines = Vec::new();
     if groups.is_empty() {
-        lines.push(Line::styled(" no matching keybinds", base.fg(theme.overlay1)));
+        lines.push(Line::styled(i18n::text(" no matching keybinds", " 无匹配的快捷键"), base.fg(theme.overlay1)));
     }
     for group in groups {
         lines.push(Line::styled(format!(" {}", group.title), heading));
@@ -242,10 +243,15 @@ pub fn paragraph(map: &KeyMap, query: &str, theme: &Palette) -> Paragraph<'stati
 }
 
 /// 静态表转成条目。
-fn table(map: &KeyMap, rows: &[(Action, &'static str)]) -> Vec<(String, String)> {
+fn table(map: &KeyMap, rows: &[(Action, &'static str, &'static str)]) -> Vec<(String, String)> {
     rows.iter()
-        .map(|(action, label)| (key_label(map, *action), (*label).to_string()))
+        .map(|&(action, en, zh)| (key_label(map, action), i18n::text(en, zh).to_string()))
         .collect()
+}
+
+/// 没有绑定时键列的文案。
+fn unset_label() -> String {
+    i18n::text("unset", "未设置").to_string()
 }
 
 /// 键列文本；按编号切换的动作走 `indexed_label`，其余取首个绑定。
@@ -255,7 +261,7 @@ fn key_label(map: &KeyMap, action: Action) -> String {
     }
     let labels = map.bindings().get(&action).into_iter().flatten()
         .map(|binding| binding.label()).collect::<Vec<_>>();
-    if labels.is_empty() { "unset".into() } else { labels.join(" / ") }
+    if labels.is_empty() { unset_label() } else { labels.join(" / ") }
 }
 
 /// 从 1 起连续 9 个同前缀标签合并成 `前缀+1..9`，否则逐个列出。
@@ -290,7 +296,7 @@ fn indexed_label(map: &KeyMap, template: Action) -> String {
         .map(String::as_str)
         .collect::<Vec<_>>();
     if parts.is_empty() {
-        "unset".to_string()
+        unset_label()
     } else {
         parts.join(" / ")
     }

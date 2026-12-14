@@ -10,6 +10,7 @@ use ratatui::buffer::{Buffer, CellDiffOption};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::Span;
 
+use crate::i18n::{self, Language};
 use crate::input::keys::KeyMap;
 use crate::overlay::help;
 use crate::overlay::integration;
@@ -500,9 +501,13 @@ pub fn draw(
 }
 
 // Onboarding 的文案与几何取自 herdr 0.9.5 的 src/ui/onboarding.rs 和 src/client/shell/overlays.rs（Apache-2.0）。
-const ONBOARDING_PREFIX_SUFFIX: &str = " enters prefix mode · ";
+fn onboarding_prefix_suffix() -> &'static str {
+    i18n::text(" enters prefix mode · ", " 进入前缀模式 · ")
+}
 const ONBOARDING_HELP_LABEL: &str = "?";
-const ONBOARDING_HELP_SUFFIX: &str = " shows keybinds and settings";
+fn onboarding_help_suffix() -> &'static str {
+    i18n::text(" shows keybinds and settings", " 显示快捷键和设置")
+}
 
 fn onboarding_prefix(map: &KeyMap) -> String {
     use crossterm::event::{KeyCode, KeyModifiers};
@@ -521,9 +526,9 @@ fn onboarding_prefix(map: &KeyMap) -> String {
 fn onboarding_area(content: Rect, prefix: &str) -> Rect {
     let hint_width = 2
         + display_width(prefix)
-        + display_width(ONBOARDING_PREFIX_SUFFIX)
+        + display_width(onboarding_prefix_suffix())
         + display_width(ONBOARDING_HELP_LABEL)
-        + display_width(ONBOARDING_HELP_SUFFIX);
+        + display_width(onboarding_help_suffix());
     let width = (hint_width.saturating_add(5) as u16).max(64).min(content.w.saturating_sub(3));
     let height = 16.min(content.h.saturating_sub(2));
     if width < 4 || height < 4 {
@@ -559,11 +564,23 @@ fn draw_onboarding(
     let accent = base.fg(theme.accent).add_modifier(Modifier::BOLD);
     for (offset, line, style) in [
         (1, "  hertc", base.fg(theme.text).add_modifier(Modifier::BOLD)),
-        (2, "  terminal workspace manager for coding agents", base.fg(theme.overlay0)),
-        (4, "  this is a mouse-first terminal.", text),
-        (5, "  click the sidebar to switch workspaces, drag pane", text),
-        (6, "  borders to resize, right-click for context menus.", text),
-        (9, "  next: install optional agent integrations for more reliable state", text),
+        (2, i18n::text(
+            "  terminal workspace manager for coding agents",
+            "  面向 coding agent 的 terminal workspace 管理器",
+        ), base.fg(theme.overlay0)),
+        (4, i18n::text("  this is a mouse-first terminal.", "  这是一个鼠标优先的 terminal。"), text),
+        (5, i18n::text(
+            "  click the sidebar to switch workspaces, drag pane",
+            "  点侧栏切换 workspace，拖 pane",
+        ), text),
+        (6, i18n::text(
+            "  borders to resize, right-click for context menus.",
+            "  边框调整尺寸，右键打开菜单。",
+        ), text),
+        (9, i18n::text(
+            "  next: install optional agent integrations for more reliable state",
+            "  下一步：安装可选的 agent 集成，让状态更可靠",
+        ), text),
     ] {
         write_line(buf, x, rect.y + offset, line, width, style);
     }
@@ -572,14 +589,14 @@ fn draw_onboarding(
     for (part, style) in [
         ("  ", base),
         (prefix.as_str(), accent),
-        (ONBOARDING_PREFIX_SUFFIX, text),
+        (onboarding_prefix_suffix(), text),
         (ONBOARDING_HELP_LABEL, accent),
-        (ONBOARDING_HELP_SUFFIX, text),
+        (onboarding_help_suffix(), text),
     ] {
         write_line(buf, hint_x, rect.y + 8, part, right.saturating_sub(hint_x), style);
         hint_x = hint_x.saturating_add(display_width(part) as u16);
     }
-    let button = " ↵ continue ";
+    let button = i18n::text(" ↵ continue ", " ↵ 继续 ");
     let button_width = (display_width(button) as u16).min(width);
     hits.confirm = Rect { x, y: rect.y + rect.h - 2, w: button_width, h: 1 };
     let style = base.fg(theme.accent_foreground()).bg(theme.accent).add_modifier(Modifier::BOLD);
@@ -622,9 +639,9 @@ fn draw_rename(
     }
     [hits.confirm, hits.clear, hits.cancel] = button_row(inner, [8, 10, 12], 3);
     let bold = field.add_modifier(Modifier::BOLD);
-    settings_button(buf, hits.confirm, " ↵ save ", bold.fg(theme.accent_foreground()).bg(theme.accent));
-    settings_button(buf, hits.clear, " ^c clear ", bold);
-    settings_button(buf, hits.cancel, " esc cancel ", bold);
+    settings_button(buf, hits.confirm, i18n::text(" ↵ save ", " ↵ 保存 "), bold.fg(theme.accent_foreground()).bg(theme.accent));
+    settings_button(buf, hits.clear, i18n::text(" ^c clear ", " ^c 清除 "), bold);
+    settings_button(buf, hits.cancel, i18n::text(" esc cancel ", " esc 取消 "), bold);
     hits
 }
 
@@ -649,8 +666,8 @@ fn draw_confirm_close(
     }
     [hits.confirm, hits.cancel] = button_row(inner, [13, 12], 3);
     let bold = normal.add_modifier(Modifier::BOLD);
-    settings_button(buf, hits.confirm, " ↵ confirm ", bold.fg(theme.fill_foreground()).bg(theme.red));
-    settings_button(buf, hits.cancel, " esc cancel ", bold.bg(theme.surface0));
+    settings_button(buf, hits.confirm, i18n::text(" ↵ confirm ", " ↵ 确认 "), bold.fg(theme.fill_foreground()).bg(theme.red));
+    settings_button(buf, hits.cancel, i18n::text(" esc cancel ", " esc 取消 "), bold.bg(theme.surface0));
     hits
 }
 
@@ -704,7 +721,7 @@ fn draw_settings(
         buf,
         inner.x,
         inner.y,
-        " settings",
+        i18n::text(" settings", " 设置"),
         inner.w,
         normal.add_modifier(Modifier::BOLD),
     );
@@ -793,21 +810,40 @@ fn draw_settings(
         }
     } else {
         let (title, description) = match section {
+            SettingsSection::Language => (
+                i18n::text("language", "界面语言"),
+                i18n::text(
+                    "choose the language for interface text",
+                    "选择界面文字使用的语言",
+                ),
+            ),
             SettingsSection::Indicators => (
-                "agent status indicators",
-                "choose color dots or distinct symbols for each state",
+                i18n::text("agent status indicators", "agent 状态指示器"),
+                i18n::text(
+                    "choose color dots or distinct symbols for each state",
+                    "为每种状态选择彩色圆点或区分符号",
+                ),
             ),
             SettingsSection::Sound => (
-                "sound alerts",
-                "play sounds when agents change state in background",
+                i18n::text("sound alerts", "声音提醒"),
+                i18n::text(
+                    "play sounds when agents change state in background",
+                    "agent 在后台改变状态时播放声音",
+                ),
             ),
             SettingsSection::Toast => (
-                "notification popups",
-                "choose where background popup notifications should appear",
+                i18n::text("notification popups", "通知弹窗"),
+                i18n::text(
+                    "choose where background popup notifications should appear",
+                    "选择后台弹窗通知出现的位置",
+                ),
             ),
             SettingsSection::Integrations => (
-                "agent integrations",
-                "enable session restore and, where supported, direct status updates",
+                i18n::text("agent integrations", "agent 集成"),
+                i18n::text(
+                    "enable session restore and, where supported, direct status updates",
+                    "启用 session 恢复，并在支持时直接上报状态",
+                ),
             ),
             SettingsSection::Theme => unreachable!("Theme 绘制自己的列表"),
         };
@@ -931,10 +967,17 @@ fn draw_settings(
                 };
                 let focused = index == settings.selected_index();
                 let marker = if focused { "▸" } else { " " };
+                let current = if section == SettingsSection::Language
+                    && index == settings.current_index()
+                {
+                    " ✓"
+                } else {
+                    ""
+                };
                 settings_line(
                     buf,
                     row,
-                    &format!(" {marker} {label}"),
+                    &format!(" {marker} {label}{current}"),
                     if focused { selected } else { normal },
                 );
                 choices.push((row, index));
@@ -953,9 +996,9 @@ fn draw_settings(
             h: 1,
         };
         let label = if section == SettingsSection::Integrations {
-            " ↵ install "
+            i18n::text(" ↵ install ", " ↵ 安装 ")
         } else {
-            " ↵ apply "
+            i18n::text(" ↵ apply ", " ↵ 应用 ")
         };
         settings_button(buf, hits.confirm, label, selected);
     }
@@ -969,13 +1012,13 @@ fn draw_settings(
     settings_button(
         buf,
         hits.cancel,
-        " esc close ",
+        i18n::text(" esc close ", " esc 关闭 "),
         normal.bg(theme.surface0).add_modifier(Modifier::BOLD),
     );
     let hint = if section == SettingsSection::Integrations {
-        integration::FOOTER
+        integration::footer()
     } else {
-        " ↑↓ select  tab section"
+        i18n::text(" ↑↓ select  tab section", " ↑↓ 选择  tab 切换分节")
     };
     write_line(
         buf,
@@ -1018,12 +1061,18 @@ fn draw_integration_confirm(buf: &mut Buffer, rect: Rect, label: &str) -> Overla
     let confirm_rect = centered(rect, 46, 6);
     clear(buf, confirm_rect);
     let lines = vec![
-        format!("remove {label} integration"),
+        match i18n::language() {
+            Language::En => format!("remove {label} integration"),
+            Language::ZhHans => format!("移除 {label} 集成"),
+        },
         String::new(),
         String::new(),
         String::new(),
     ];
-    let title = format!("uninstall {label}?");
+    let title = match i18n::language() {
+        Language::En => format!("uninstall {label}?"),
+        Language::ZhHans => format!("卸载 {label}？"),
+    };
     let rows = frame(&title, &lines, confirm_rect.w);
     for (index, row) in rows.iter().take(confirm_rect.h as usize).enumerate() {
         let y = confirm_rect.y.saturating_add(index as u16);
@@ -1061,14 +1110,14 @@ fn draw_integration_confirm(buf: &mut Buffer, rect: Rect, label: &str) -> Overla
     buf.set_stringn(
         confirm.x,
         confirm.y,
-        " ↵ confirm ",
+        i18n::text(" ↵ confirm ", " ↵ 确认 "),
         confirm.w as usize,
         Style::default(),
     );
     buf.set_stringn(
         cancel.x,
         cancel.y,
-        " esc cancel ",
+        i18n::text(" esc cancel ", " esc 取消 "),
         cancel.w as usize,
         Style::default(),
     );
@@ -1123,7 +1172,7 @@ fn plain_layout(overlay: &Overlay, content: Rect) -> (Rect, Vec<String>) {
         lines.push(format!("{head}{before}▏{after}"));
     }
     if let Some(error) = overlay.error() {
-        lines.push(format!("错误: {error}"));
+        lines.push(format!("{}: {error}", i18n::text("error", "错误")));
     }
 
     let title = overlay.title();
@@ -1166,9 +1215,13 @@ fn draw_help(
         return hits;
     }
     let focused = overlay.help_search_focused();
-    write_line(buf, inner.x, inner.y, "keybinds", inner.width, normal.add_modifier(Modifier::BOLD));
+    write_line(buf, inner.x, inner.y, i18n::text("keybinds", "快捷键"), inner.width, normal.add_modifier(Modifier::BOLD));
     hits.cancel = Rect { x: inner.right() - 13, y: inner.y, w: 13, h: 1 };
-    settings_button(buf, hits.cancel, if focused { " esc back " } else { " esc close " },
+    settings_button(buf, hits.cancel, if focused {
+        i18n::text(" esc back ", " esc 返回 ")
+    } else {
+        i18n::text(" esc close ", " esc 关闭 ")
+    },
         normal.fg(theme.accent_foreground()).bg(theme.accent).add_modifier(Modifier::BOLD));
     let search_y = inner.y + 1;
     if focused {
@@ -1176,7 +1229,10 @@ fn draw_help(
         hits.editor_cursor = overlay.help_query().and_then(|input| draw_editor(buf,
             ScreenRect::new(inner.x + 3, search_y, inner.width - 3, 1), input, normal));
     } else {
-        write_line(buf, inner.x, search_y, " / press / to filter by command or shortcut", inner.width, muted);
+        write_line(buf, inner.x, search_y, i18n::text(
+            " / press / to filter by command or shortcut",
+            " / 按 / 按命令或快捷键过滤",
+        ), inner.width, muted);
     }
     let query = overlay.help_query().map_or("", |input| input.value());
     let paragraph = help::paragraph(map, query, theme);
@@ -1199,9 +1255,15 @@ fn draw_help(
         hits.scrollbar = Some((track, metrics));
     }
     let footer = if focused {
-        " edit ←→/home/end · kill ^u/^k · yank ^y · scroll ↑↓ · back esc"
+        i18n::text(
+            " edit ←→/home/end · kill ^u/^k · yank ^y · scroll ↑↓ · back esc",
+            " 编辑 ←→/home/end · 删除 ^u/^k · 粘贴 ^y · 滚动 ↑↓ · 返回 esc",
+        )
     } else {
-        " search / · scroll j/k/↑↓/pgup/pgdn · close esc/enter"
+        i18n::text(
+            " search / · scroll j/k/↑↓/pgup/pgdn · close esc/enter",
+            " 搜索 / · 滚动 j/k/↑↓/pgup/pgdn · 关闭 esc/enter",
+        )
     };
     write_line(buf, inner.x, inner.bottom() - 1, footer, inner.width, muted);
     hits

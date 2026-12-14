@@ -1,5 +1,7 @@
 //! 右键菜单：按右键命中的目标给出条目。
 
+use crate::i18n;
+
 /// 右键目标。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Target {
@@ -60,55 +62,62 @@ pub enum Item {
 pub fn items(target: Target) -> Vec<(&'static str, Item)> {
     match target {
         Target::Space => vec![
-            ("Rename", Item::RenameSpace),
-            ("Close", Item::CloseSpace),
+            (i18n::text("Rename", "重命名"), Item::RenameSpace),
+            (i18n::text("Close", "关闭"), Item::CloseSpace),
         ],
         Target::GitSpace { linked, close_group, collapsed } => {
             let mut rows = items(Target::Space);
             if linked {
-                rows.push(("Delete worktree checkout...", Item::RemoveWorktree));
+                rows.push((i18n::text("Delete worktree checkout...", "删除 worktree checkout…"), Item::RemoveWorktree));
             } else {
                 if close_group {
-                    rows[1] = ("Close group", Item::CloseGroup);
+                    rows[1] = (i18n::text("Close group", "关闭分组"), Item::CloseGroup);
                 }
-                rows.push(("New worktree", Item::NewWorktree));
-                rows.push(("Open worktree...", Item::OpenWorktree));
+                rows.push((i18n::text("New worktree", "新建 worktree"), Item::NewWorktree));
+                rows.push((i18n::text("Open worktree...", "打开 worktree…"), Item::OpenWorktree));
                 if let Some(collapsed) = collapsed {
-                    rows.push((if collapsed { "Expand" } else { "Collapse" }, Item::ToggleGroup));
+                    rows.push((
+                        if collapsed {
+                            i18n::text("Expand", "展开")
+                        } else {
+                            i18n::text("Collapse", "收起")
+                        },
+                        Item::ToggleGroup,
+                    ));
                 }
             }
             rows
         }
         Target::Tab => vec![
-            ("New tab", Item::NewTab),
-            ("Rename", Item::RenameTab),
-            ("Close", Item::CloseTab),
+            (i18n::text("New tab", "新建 tab"), Item::NewTab),
+            (i18n::text("Rename", "重命名"), Item::RenameTab),
+            (i18n::text("Close", "关闭"), Item::CloseTab),
         ],
         Target::Pane {
             has_label,
             can_swap,
             right_click_passthrough,
         } => {
-            let mut out = vec![("Rename pane", Item::RenamePane)];
+            let mut out = vec![(i18n::text("Rename pane", "重命名 pane"), Item::RenamePane)];
             if has_label {
-                out.push(("Clear pane name", Item::ClearPaneLabel));
+                out.push((i18n::text("Clear pane name", "清除 pane 名称"), Item::ClearPaneLabel));
             }
             if can_swap {
-                out.push(("Swap with focused pane", Item::SwapWithFocusedPane));
+                out.push((i18n::text("Swap with focused pane", "与聚焦 pane 交换"), Item::SwapWithFocusedPane));
             }
             out.extend([
-                ("Split right", Item::SplitRight),
-                ("Split down", Item::SplitDown),
-                ("Zoom", Item::Zoom),
+                (i18n::text("Split right", "向右分屏"), Item::SplitRight),
+                (i18n::text("Split down", "向下分屏"), Item::SplitDown),
+                (i18n::text("Zoom", "Zoom"), Item::Zoom),
                 (
                     if right_click_passthrough {
-                        "Use Herdr right-click menu"
+                        i18n::text("Use Herdr right-click menu", "使用 Herdr 右键菜单")
                     } else {
-                        "Send right-clicks to pane"
+                        i18n::text("Send right-clicks to pane", "把右键发给 pane")
                     },
                     Item::ToggleRightClickPassthrough { enabled: !right_click_passthrough },
                 ),
-                ("Close pane", Item::ClosePane),
+                (i18n::text("Close pane", "关闭 pane"), Item::ClosePane),
             ]);
             out
         }

@@ -1,5 +1,6 @@
 //! 全局菜单与单列 switcher 共用的发布条目及动作。
 
+use crate::i18n;
 use crate::input::keys::Action;
 use crate::overlay::overlay::OverlayOutcome;
 
@@ -28,31 +29,31 @@ impl GlobalMenu {
         use GlobalMenuAction::{Binding, WhatsNew};
         [
             Some(Item {
-                label: "settings",
+                label: i18n::text("settings", "设置"),
                 action: Binding(Action::Settings),
                 badge: self.integration_updates_available,
             }),
             Some(Item {
-                label: "keybinds",
+                label: i18n::text("keybinds", "快捷键"),
                 action: Binding(Action::Help),
                 badge: false,
             }),
             Some(Item {
-                label: "reload config",
+                label: i18n::text("reload config", "重载配置"),
                 action: Binding(Action::ReloadConfig),
                 badge: false,
             }),
             (self.update_available || self.latest_release_notes_available).then_some(Item {
                 label: if self.update_available {
-                    "update ready"
+                    i18n::text("update ready", "更新就绪")
                 } else {
-                    "what's new"
+                    i18n::text("what's new", "新内容")
                 },
                 action: WhatsNew,
                 badge: self.update_available,
             }),
             Some(Item {
-                label: "detach",
+                label: i18n::text("detach", "脱离"),
                 action: Binding(Action::Detach),
                 badge: false,
             }),
