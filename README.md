@@ -233,7 +233,7 @@ hertc --remote user@host --session demo
 
 按 `Ctrl+B` → `s` 打开设置。用上下键选择主题，按 `Enter` 应用。按 `Tab` 切换页面，可以调整界面语言、状态标记、声音、通知和助手集成。
 
-<p align="center"><img src="assets/theme.png" width="680" alt="设置中的 theme 页面，当前选择 catppuccin，顶部还有 language、indicators、sound、toasts 和 integrations。"></p>
+<p align="center"><img src="assets/theme.png" width="680" alt="设置中的 theme 页面，当前选择 catppuccin。"></p>
 
 界面文字支持简体中文和 English。没有写 `ui.language` 时按 `LANG` 判定，以 `zh` 开头用简体中文，其余用 English；想固定语言时在设置的 **language** 页选择，或直接写配置：
 
