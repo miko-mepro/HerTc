@@ -1,33 +1,60 @@
 {
-  "revision": 1,
-  "version": "0.1.9",
+  "revision": 0,
+  "version": "0.1.10",
   "core_min_version": "0.1.23",
   "core_protocol": 1,
-  "notes": "hertc 0.1.9 (fix)\n\n- 在本机直接运行 `hertc` 即可连接 session。core 未运行时，hertc 默认先启动它。可在配置文件顶层设置 `autostart = false` 关闭。\n- TUI 启动后会在后台检查更新，每 24 小时最多一次。发现更新时，从全局菜单打开 **update ready** 即可查看更新说明。设置 `update_check = false` 可关闭自动检查。\n- 新增 `hertc update`、`hertc update --check` 和 `hertc update --force`，支持识别同版本修复。程序在替换前会校验 SHA-256。",
+  "notes": "本次更新给面板加了语言切换。\n\n- 设置里新增 **language** 分节，可在 **English** 与 **简体中文** 之间切换，保存后界面立即按新语言重绘。\n- 界面文字统一成中英两套词表：状态行、模式条、tab bar、侧栏与单列 header、设置、右键菜单、全局菜单、快捷键列表、navigator、worktree 浮层、发布浮层与首次启动引导都随语言切换。\n- 没有写 `ui.language` 时按 `LANG` 判定，以 `zh` 开头用简体中文，其余用 English；也可以直接写 `[ui] language = \"zh-Hans\"` 固定。\n- `workspace`、`space`、`tab`、`pane`、`terminal`、`agent`、`worktree`、`checkout` 等术语在中英两套里写法一致，不出现译名。",
   "announcement": null,
   "assets": {
     "linux-aarch64": {
-      "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/7434af65e8bd6396e7b660b81ef757b883c302c4/distribution/hertc-linux-aarch64",
-      "sha256": "81200d620e109b816b312579f6e1744d605bd591db694f461ee943e944dcb606"
+      "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/4eccd3dea7bd03db2644135a9caf4d97fdb45a39/distribution/hertc-linux-aarch64",
+      "sha256": "df98c1f40e97cf68db05e5f4bb62714f709ba052dcf63b962274a583aa130b26"
     },
     "linux-x86_64": {
-      "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/7434af65e8bd6396e7b660b81ef757b883c302c4/distribution/hertc-linux-x86_64",
-      "sha256": "b6de4da654c8f20adf8451d9fb5aff3bc1230b9962469aa37f49cb90ba25dd2f"
+      "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/4eccd3dea7bd03db2644135a9caf4d97fdb45a39/distribution/hertc-linux-x86_64",
+      "sha256": "b80821ba6b3d0901237d53cf896acea13a624cf59b3f2076022b5ccd0c3e9b71"
     },
     "macos-aarch64": {
-      "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/7434af65e8bd6396e7b660b81ef757b883c302c4/distribution/hertc-macos-aarch64",
-      "sha256": "10150f65084138ad42aab487a2eadfc41fb63823a2d7b852e1c788a79ae961a0"
+      "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/4eccd3dea7bd03db2644135a9caf4d97fdb45a39/distribution/hertc-macos-aarch64",
+      "sha256": "d90035c8d381baf3c0f392b0ccc993e1e9a27e09bf3ee98fef8dd4b29a465ccd"
     },
     "macos-x86_64": {
-      "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/7434af65e8bd6396e7b660b81ef757b883c302c4/distribution/hertc-macos-x86_64",
-      "sha256": "ff8eec533aeb1fe82507f4acf1f14c38633972e5d549372da3f86d0913b11bfc"
+      "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/4eccd3dea7bd03db2644135a9caf4d97fdb45a39/distribution/hertc-macos-x86_64",
+      "sha256": "f5cfd149862e328de6a5a046a81fdbf4eb7a833eae0a66a8dcdffc50c9448e46"
     },
     "windows-x86_64": {
-      "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/7434af65e8bd6396e7b660b81ef757b883c302c4/distribution/hertc-windows-x86_64.exe",
-      "sha256": "8f77c66342cd3e0dd4b409bf0a8843be80583c6d45569cf9eb9bc2cbacb03a4c"
+      "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/4eccd3dea7bd03db2644135a9caf4d97fdb45a39/distribution/hertc-windows-x86_64.exe",
+      "sha256": "3e71fa52acb5eed9b212602f6279ce65a70598e48b2b6d74f413de2ad9f6ef1b"
     }
   },
   "releases": {
+    "0.1.10": {
+      "revision": 0,
+      "version": "0.1.10",
+      "notes": "本次更新给面板加了语言切换。\n\n- 设置里新增 **language** 分节，可在 **English** 与 **简体中文** 之间切换，保存后界面立即按新语言重绘。\n- 界面文字统一成中英两套词表：状态行、模式条、tab bar、侧栏与单列 header、设置、右键菜单、全局菜单、快捷键列表、navigator、worktree 浮层、发布浮层与首次启动引导都随语言切换。\n- 没有写 `ui.language` 时按 `LANG` 判定，以 `zh` 开头用简体中文，其余用 English；也可以直接写 `[ui] language = \"zh-Hans\"` 固定。\n- `workspace`、`space`、`tab`、`pane`、`terminal`、`agent`、`worktree`、`checkout` 等术语在中英两套里写法一致，不出现译名。",
+      "assets": {
+        "linux-x86_64": {
+          "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/4eccd3dea7bd03db2644135a9caf4d97fdb45a39/distribution/hertc-linux-x86_64",
+          "sha256": "b80821ba6b3d0901237d53cf896acea13a624cf59b3f2076022b5ccd0c3e9b71"
+        },
+        "linux-aarch64": {
+          "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/4eccd3dea7bd03db2644135a9caf4d97fdb45a39/distribution/hertc-linux-aarch64",
+          "sha256": "df98c1f40e97cf68db05e5f4bb62714f709ba052dcf63b962274a583aa130b26"
+        },
+        "macos-x86_64": {
+          "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/4eccd3dea7bd03db2644135a9caf4d97fdb45a39/distribution/hertc-macos-x86_64",
+          "sha256": "f5cfd149862e328de6a5a046a81fdbf4eb7a833eae0a66a8dcdffc50c9448e46"
+        },
+        "macos-aarch64": {
+          "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/4eccd3dea7bd03db2644135a9caf4d97fdb45a39/distribution/hertc-macos-aarch64",
+          "sha256": "d90035c8d381baf3c0f392b0ccc993e1e9a27e09bf3ee98fef8dd4b29a465ccd"
+        },
+        "windows-x86_64": {
+          "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/4eccd3dea7bd03db2644135a9caf4d97fdb45a39/distribution/hertc-windows-x86_64.exe",
+          "sha256": "3e71fa52acb5eed9b212602f6279ce65a70598e48b2b6d74f413de2ad9f6ef1b"
+        }
+      }
+    },
     "0.1.9": {
       "revision": 1,
       "version": "0.1.9",
