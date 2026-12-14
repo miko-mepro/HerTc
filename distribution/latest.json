@@ -1,55 +1,57 @@
 {
+  "revision": 1,
   "version": "0.1.9",
   "core_min_version": "0.1.23",
   "core_protocol": 1,
-  "notes": "本次更新集中在图片显示、worktree 与侧栏交互，并修掉一批整屏错乱与残影。\n\n- **图片**：默认用 Kitty 图像协议显示图片，修正分块与裁剪坐标、滚动后的放置位置；取不到单元格尺寸时用 `graphics_cell_px` 指定，`graphics = \"off\"` 关闭。\n- **worktree**：Git 项目的 space 右键可 `New worktree` 新建、`Open worktree...` 打开已有 checkout、`Collapse`/`Expand` 收起展开、`Close group` 关闭整组、`Delete worktree checkout...` 删除磁盘上的 checkout；判定按侧栏显示的仓库事实与同一仓库根，不再串到别的仓库。\n- **侧栏**：拖动 space 按拖动方向重排，worktree 子项成组排列，长名称按剩余列数截断；新建 space、tab、pane 与 herdr-app 共享归属，两边看到同一批 terminal。\n- **渲染**：每个变化帧同步重绘全部可见 pane 与浮层，消除宿主滚屏后的残影；浮层覆盖前重置底层的双宽字符与尾格，修复右键菜单缺字与断边。\n- **输出与光标**：按 pane 压住未闭合的同步输出帧，不再画出半帧；帧字节按同步块顺序提交，光标不再暴露给 IME 中间状态；隐藏 pane 的光标保留坐标，宿主光标停在输入点。\n- **其它**：中文退格时刷新两列，清掉光标残影；同一 terminal 的 attach 身份收敛后侧栏 agent 行不再反复消失；连续输出时滚轮不再逐个等 16ms。",
+  "notes": "hertc 0.1.9 (fix)\n\n- 在本机直接运行 `hertc` 即可连接 session。core 未运行时，hertc 默认先启动它。可在配置文件顶层设置 `autostart = false` 关闭。\n- TUI 启动后会在后台检查更新，每 24 小时最多一次。发现更新时，从全局菜单打开 **update ready** 即可查看更新说明。设置 `update_check = false` 可关闭自动检查。\n- 新增 `hertc update`、`hertc update --check` 和 `hertc update --force`，支持识别同版本修复。程序在替换前会校验 SHA-256。",
   "announcement": null,
   "assets": {
     "linux-aarch64": {
-      "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/fbdab5b6f9442b37e0c6a9f8384f284e3770a30e/distribution/hertc-linux-aarch64",
-      "sha256": "783b3716b57941ae14d981605bf0adb814a490c040ee50ffabbf91eb871fa508"
+      "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/7434af65e8bd6396e7b660b81ef757b883c302c4/distribution/hertc-linux-aarch64",
+      "sha256": "81200d620e109b816b312579f6e1744d605bd591db694f461ee943e944dcb606"
     },
     "linux-x86_64": {
-      "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/fbdab5b6f9442b37e0c6a9f8384f284e3770a30e/distribution/hertc-linux-x86_64",
-      "sha256": "9d08fa2ef7791e65f51f3a2e643ed5fbcae60d7a96837ac08a5e95c7bb1ec066"
+      "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/7434af65e8bd6396e7b660b81ef757b883c302c4/distribution/hertc-linux-x86_64",
+      "sha256": "b6de4da654c8f20adf8451d9fb5aff3bc1230b9962469aa37f49cb90ba25dd2f"
     },
     "macos-aarch64": {
-      "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/fbdab5b6f9442b37e0c6a9f8384f284e3770a30e/distribution/hertc-macos-aarch64",
-      "sha256": "b6f8049d4dec857fa9cce11473bfdbd491be16e5e2a64c3eeadc0bd036162dfc"
+      "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/7434af65e8bd6396e7b660b81ef757b883c302c4/distribution/hertc-macos-aarch64",
+      "sha256": "10150f65084138ad42aab487a2eadfc41fb63823a2d7b852e1c788a79ae961a0"
     },
     "macos-x86_64": {
-      "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/fbdab5b6f9442b37e0c6a9f8384f284e3770a30e/distribution/hertc-macos-x86_64",
-      "sha256": "87316d5bd31a7b7566db983643bb1388c78bcdd4c7d58b44636a680d04c2b180"
+      "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/7434af65e8bd6396e7b660b81ef757b883c302c4/distribution/hertc-macos-x86_64",
+      "sha256": "ff8eec533aeb1fe82507f4acf1f14c38633972e5d549372da3f86d0913b11bfc"
     },
     "windows-x86_64": {
-      "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/fbdab5b6f9442b37e0c6a9f8384f284e3770a30e/distribution/hertc-windows-x86_64.exe",
-      "sha256": "4eb4a4031dfd96cece357a15e5bbccbfacdd153a522de2d1a21428e1ffe38650"
+      "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/7434af65e8bd6396e7b660b81ef757b883c302c4/distribution/hertc-windows-x86_64.exe",
+      "sha256": "8f77c66342cd3e0dd4b409bf0a8843be80583c6d45569cf9eb9bc2cbacb03a4c"
     }
   },
   "releases": {
     "0.1.9": {
+      "revision": 1,
       "version": "0.1.9",
-      "notes": "本次更新集中在图片显示、worktree 与侧栏交互，并修掉一批整屏错乱与残影。\n\n- **图片**：默认用 Kitty 图像协议显示图片，修正分块与裁剪坐标、滚动后的放置位置；取不到单元格尺寸时用 `graphics_cell_px` 指定，`graphics = \"off\"` 关闭。\n- **worktree**：Git 项目的 space 右键可 `New worktree` 新建、`Open worktree...` 打开已有 checkout、`Collapse`/`Expand` 收起展开、`Close group` 关闭整组、`Delete worktree checkout...` 删除磁盘上的 checkout；判定按侧栏显示的仓库事实与同一仓库根，不再串到别的仓库。\n- **侧栏**：拖动 space 按拖动方向重排，worktree 子项成组排列，长名称按剩余列数截断；新建 space、tab、pane 与 herdr-app 共享归属，两边看到同一批 terminal。\n- **渲染**：每个变化帧同步重绘全部可见 pane 与浮层，消除宿主滚屏后的残影；浮层覆盖前重置底层的双宽字符与尾格，修复右键菜单缺字与断边。\n- **输出与光标**：按 pane 压住未闭合的同步输出帧，不再画出半帧；帧字节按同步块顺序提交，光标不再暴露给 IME 中间状态；隐藏 pane 的光标保留坐标，宿主光标停在输入点。\n- **其它**：中文退格时刷新两列，清掉光标残影；同一 terminal 的 attach 身份收敛后侧栏 agent 行不再反复消失；连续输出时滚轮不再逐个等 16ms。",
+      "notes": "hertc 0.1.9 (fix)\n\n- 在本机直接运行 `hertc` 即可连接 session。core 未运行时，hertc 默认先启动它。可在配置文件顶层设置 `autostart = false` 关闭。\n- TUI 启动后会在后台检查更新，每 24 小时最多一次。发现更新时，从全局菜单打开 **update ready** 即可查看更新说明。设置 `update_check = false` 可关闭自动检查。\n- 新增 `hertc update`、`hertc update --check` 和 `hertc update --force`，支持识别同版本修复。程序在替换前会校验 SHA-256。",
       "assets": {
-        "linux-x86_64": {
-          "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/fbdab5b6f9442b37e0c6a9f8384f284e3770a30e/distribution/hertc-linux-x86_64",
-          "sha256": "9d08fa2ef7791e65f51f3a2e643ed5fbcae60d7a96837ac08a5e95c7bb1ec066"
-        },
         "linux-aarch64": {
-          "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/fbdab5b6f9442b37e0c6a9f8384f284e3770a30e/distribution/hertc-linux-aarch64",
-          "sha256": "783b3716b57941ae14d981605bf0adb814a490c040ee50ffabbf91eb871fa508"
+          "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/7434af65e8bd6396e7b660b81ef757b883c302c4/distribution/hertc-linux-aarch64",
+          "sha256": "81200d620e109b816b312579f6e1744d605bd591db694f461ee943e944dcb606"
         },
-        "macos-x86_64": {
-          "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/fbdab5b6f9442b37e0c6a9f8384f284e3770a30e/distribution/hertc-macos-x86_64",
-          "sha256": "87316d5bd31a7b7566db983643bb1388c78bcdd4c7d58b44636a680d04c2b180"
+        "linux-x86_64": {
+          "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/7434af65e8bd6396e7b660b81ef757b883c302c4/distribution/hertc-linux-x86_64",
+          "sha256": "b6de4da654c8f20adf8451d9fb5aff3bc1230b9962469aa37f49cb90ba25dd2f"
         },
         "macos-aarch64": {
-          "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/fbdab5b6f9442b37e0c6a9f8384f284e3770a30e/distribution/hertc-macos-aarch64",
-          "sha256": "b6f8049d4dec857fa9cce11473bfdbd491be16e5e2a64c3eeadc0bd036162dfc"
+          "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/7434af65e8bd6396e7b660b81ef757b883c302c4/distribution/hertc-macos-aarch64",
+          "sha256": "10150f65084138ad42aab487a2eadfc41fb63823a2d7b852e1c788a79ae961a0"
+        },
+        "macos-x86_64": {
+          "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/7434af65e8bd6396e7b660b81ef757b883c302c4/distribution/hertc-macos-x86_64",
+          "sha256": "ff8eec533aeb1fe82507f4acf1f14c38633972e5d549372da3f86d0913b11bfc"
         },
         "windows-x86_64": {
-          "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/fbdab5b6f9442b37e0c6a9f8384f284e3770a30e/distribution/hertc-windows-x86_64.exe",
-          "sha256": "4eb4a4031dfd96cece357a15e5bbccbfacdd153a522de2d1a21428e1ffe38650"
+          "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/7434af65e8bd6396e7b660b81ef757b883c302c4/distribution/hertc-windows-x86_64.exe",
+          "sha256": "8f77c66342cd3e0dd4b409bf0a8843be80583c6d45569cf9eb9bc2cbacb03a4c"
         }
       }
     },
