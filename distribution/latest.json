@@ -1,33 +1,60 @@
 {
   "revision": 0,
-  "version": "0.1.10",
+  "version": "1.0.0",
   "core_min_version": "0.1.23",
   "core_protocol": 1,
-  "notes": "本次更新给面板加了语言切换。\n\n- 设置里新增 **language** 分节，可在 **English** 与 **简体中文** 之间切换，保存后界面立即按新语言重绘。\n- 界面文字统一成中英两套词表：状态行、模式条、tab bar、侧栏与单列 header、设置、右键菜单、全局菜单、快捷键列表、navigator、worktree 浮层、发布浮层与首次启动引导都随语言切换。\n- 没有写 `ui.language` 时按 `LANG` 判定，以 `zh` 开头用简体中文，其余用 English；也可以直接写 `[ui] language = \"zh-Hans\"` 固定。\n- `workspace`、`space`、`tab`、`pane`、`terminal`、`agent`、`worktree`、`checkout` 等术语在中英两套里写法一致，不出现译名。",
+  "notes": "本次更新带来桌面端离线时的共享结构同步，并将版本提升到 1.0.0。\n\n- hertc 在后台维护 `herdr-app` 共享结构文档：桌面端离线时也能同步 space、tab、pane 的创建、显式命名、顺序、split、swap、比例调整和关闭结果。\n- 共享写入异步进行：本地操作先完成，后台按 core 串行提交，跨实例通过 CAS 合并；挂起、断线或异常退出后按原 session 恢复待同步操作。\n- 保留共享文档里的无关字段、`mod`、`floating` 和未知节点；无法安全映射时保留外部结果并提示。\n- 新增 `where` 标签，按共享显式名或项目名与 tab 序号维护，例如 `BookuAI / dev`、`hertc / 2`。\n- 继续沿用 `herdr.space` / `herdr.tab` 标签和两阶段关闭流程，旧状态可直接升级。",
   "announcement": null,
   "assets": {
     "linux-aarch64": {
-      "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/4eccd3dea7bd03db2644135a9caf4d97fdb45a39/distribution/hertc-linux-aarch64",
-      "sha256": "df98c1f40e97cf68db05e5f4bb62714f709ba052dcf63b962274a583aa130b26"
+      "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/79b47490da09c03a3cdddb573b5022ef779caace/distribution/hertc-linux-aarch64",
+      "sha256": "07bed1e9d98803fc8d817c4ff863a5a62d2c9e70e03a9327d33301833812ad9b"
     },
     "linux-x86_64": {
-      "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/4eccd3dea7bd03db2644135a9caf4d97fdb45a39/distribution/hertc-linux-x86_64",
-      "sha256": "b80821ba6b3d0901237d53cf896acea13a624cf59b3f2076022b5ccd0c3e9b71"
+      "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/79b47490da09c03a3cdddb573b5022ef779caace/distribution/hertc-linux-x86_64",
+      "sha256": "64e0fd0c374760453c517efa4ccb49c63f4cca4d3b029caffe3692b3f0eb10d1"
     },
     "macos-aarch64": {
-      "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/4eccd3dea7bd03db2644135a9caf4d97fdb45a39/distribution/hertc-macos-aarch64",
-      "sha256": "d90035c8d381baf3c0f392b0ccc993e1e9a27e09bf3ee98fef8dd4b29a465ccd"
+      "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/79b47490da09c03a3cdddb573b5022ef779caace/distribution/hertc-macos-aarch64",
+      "sha256": "9d3d99687c8335a06318610407682354d1b7497e464a89ed6950ee03cfa323c1"
     },
     "macos-x86_64": {
-      "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/4eccd3dea7bd03db2644135a9caf4d97fdb45a39/distribution/hertc-macos-x86_64",
-      "sha256": "f5cfd149862e328de6a5a046a81fdbf4eb7a833eae0a66a8dcdffc50c9448e46"
+      "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/79b47490da09c03a3cdddb573b5022ef779caace/distribution/hertc-macos-x86_64",
+      "sha256": "f117f0997d04cb9dde84db3edfd98574fe96590eedcde32d6f7af4b759b098d4"
     },
     "windows-x86_64": {
-      "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/4eccd3dea7bd03db2644135a9caf4d97fdb45a39/distribution/hertc-windows-x86_64.exe",
-      "sha256": "3e71fa52acb5eed9b212602f6279ce65a70598e48b2b6d74f413de2ad9f6ef1b"
+      "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/79b47490da09c03a3cdddb573b5022ef779caace/distribution/hertc-windows-x86_64.exe",
+      "sha256": "8ee4f8b8adf6da25e06dd50e991dcf9eb9d9f299b8413ad6a01e3ad31306820b"
     }
   },
   "releases": {
+    "1.0.0": {
+      "revision": 0,
+      "version": "1.0.0",
+      "notes": "本次更新带来桌面端离线时的共享结构同步，并将版本提升到 1.0.0。\n\n- hertc 在后台维护 `herdr-app` 共享结构文档：桌面端离线时也能同步 space、tab、pane 的创建、显式命名、顺序、split、swap、比例调整和关闭结果。\n- 共享写入异步进行：本地操作先完成，后台按 core 串行提交，跨实例通过 CAS 合并；挂起、断线或异常退出后按原 session 恢复待同步操作。\n- 保留共享文档里的无关字段、`mod`、`floating` 和未知节点；无法安全映射时保留外部结果并提示。\n- 新增 `where` 标签，按共享显式名或项目名与 tab 序号维护，例如 `BookuAI / dev`、`hertc / 2`。\n- 继续沿用 `herdr.space` / `herdr.tab` 标签和两阶段关闭流程，旧状态可直接升级。",
+      "assets": {
+        "linux-x86_64": {
+          "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/79b47490da09c03a3cdddb573b5022ef779caace/distribution/hertc-linux-x86_64",
+          "sha256": "64e0fd0c374760453c517efa4ccb49c63f4cca4d3b029caffe3692b3f0eb10d1"
+        },
+        "linux-aarch64": {
+          "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/79b47490da09c03a3cdddb573b5022ef779caace/distribution/hertc-linux-aarch64",
+          "sha256": "07bed1e9d98803fc8d817c4ff863a5a62d2c9e70e03a9327d33301833812ad9b"
+        },
+        "macos-x86_64": {
+          "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/79b47490da09c03a3cdddb573b5022ef779caace/distribution/hertc-macos-x86_64",
+          "sha256": "f117f0997d04cb9dde84db3edfd98574fe96590eedcde32d6f7af4b759b098d4"
+        },
+        "macos-aarch64": {
+          "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/79b47490da09c03a3cdddb573b5022ef779caace/distribution/hertc-macos-aarch64",
+          "sha256": "9d3d99687c8335a06318610407682354d1b7497e464a89ed6950ee03cfa323c1"
+        },
+        "windows-x86_64": {
+          "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/79b47490da09c03a3cdddb573b5022ef779caace/distribution/hertc-windows-x86_64.exe",
+          "sha256": "8ee4f8b8adf6da25e06dd50e991dcf9eb9d9f299b8413ad6a01e3ad31306820b"
+        }
+      }
+    },
     "0.1.10": {
       "revision": 0,
       "version": "0.1.10",
