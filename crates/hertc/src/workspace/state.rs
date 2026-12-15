@@ -10,6 +10,7 @@ use crate::workspace::adopt::AppStructure;
 use crate::workspace::close;
 use crate::workspace::model::Workspace;
 use crate::workspace::ops::{OpError, Target};
+use crate::workspace::sync::{self, SharedOpKind};
 
 /// 结构文档名。
 pub const DOC: &str = "hertc.state";
@@ -172,7 +173,7 @@ impl State {
     where
         F: Fn(&mut Workspace) -> Result<T, OpError>,
     {
-        self.replay(docs, async |workspace, local| {
+        self.replay(docs, true, async |workspace, local| {
             preserve_focus(workspace, local);
             Ok((change(workspace)?, Write::Always))
         })
@@ -190,7 +191,7 @@ impl State {
     where
         F: Fn(&mut Workspace) -> Result<bool, OpError>,
     {
-        self.replay(docs, async |workspace, local| {
+        self.replay(docs, true, async |workspace, local| {
             preserve_focus(workspace, local);
             let changed = change(workspace)?;
             let write = if changed { Write::Always } else { Write::Skip };
@@ -242,7 +243,7 @@ impl State {
     where
         F: AsyncFn(&mut Workspace) -> Result<T, Error>,
     {
-        self.replay(docs, async |workspace, local| {
+        self.replay(docs, true, async |workspace, local| {
             preserve_focus(workspace, local);
             let before = workspace.clone();
             let result = change(workspace).await?;
@@ -255,6 +256,7 @@ impl State {
     async fn replay<F, T>(
         &mut self,
         docs: &Documents<'_>,
+        record: bool,
         change: F,
     ) -> Result<T, Error>
     where
@@ -266,7 +268,11 @@ impl State {
                 .await
                 .map_err(|error| Error::Document(document::Error::Call(error)))?;
             let mut workspace = workspace_from_doc(&doc)?.unwrap_or_else(|| self.workspace.clone());
+            let before_change = workspace.clone();
             let (result, write) = change(&mut workspace, &self.workspace).await?;
+            if record {
+                sync::record_local_changes(&mut workspace, &before_change);
+            }
             if matches!(write, Write::Skip) {
                 self.workspace = workspace;
                 self.version = doc.version;
@@ -291,24 +297,85 @@ impl State {
         Err(Error::Conflict)
     }
 
-    /// 将只读的 app 结构和本地 adoptions 应用到最新结构，保留有效的本地焦点。
+    /// 合并共享结构与本地待同步操作，保留有效的本地焦点。
     pub async fn adopt(
         &mut self,
         docs: &Documents<'_>,
         structure: &AppStructure,
     ) -> Result<(), Error> {
         let memory = self.workspace.clone();
-        self.replay(docs, async |workspace, _| {
-            if let Some(applied) = structure.apply(workspace) {
+        self.replay(docs, false, async |workspace, _| {
+            if let Some(version) = structure.live.version {
+                if workspace.shared_version.is_some_and(|last| version < last) {
+                    return Ok(((), Write::Skip));
+                }
+                workspace.shared_version = Some(version);
+            }
+            let mut addresses = std::collections::BTreeSet::new();
+            for space in structure.spaces.iter().chain(&workspace.spaces) {
+                for tab in &space.tabs {
+                    let mut panes = Vec::new();
+                    tab.tree.panes(&mut panes);
+                    addresses.extend(panes.into_iter().map(|(_, terminal)| terminal));
+                }
+            }
+            if workspace.pending_shared.is_empty() && workspace.pending_close.is_empty() {
+                workspace.shared_created.retain(|terminal, _| addresses.contains(terminal.as_str()));
+            }
+            for address in addresses {
+                if let Some(created) = structure.live.created.get(address) {
+                    workspace.shared_created.entry(address.to_owned()).or_insert(*created);
+                }
+            }
+            workspace.shared_names.clear();
+            for (space, named) in structure.spaces.iter().zip(&structure.named) {
+                workspace.shared_names.insert(
+                    space.id.clone(),
+                    if *named {
+                        space.label.clone()
+                    } else {
+                        String::new()
+                    },
+                );
+                for tab in &space.tabs {
+                    workspace.shared_names.insert(
+                        tab.id.clone(),
+                        if tab.custom_label {
+                            tab.label.clone()
+                        } else {
+                            String::new()
+                        },
+                    );
+                }
+            }
+            sync::migrate_pending(workspace, structure);
+            if structure.live.version != Some(0)
+                && let Some(applied) = structure.apply(workspace) {
                 *workspace = applied;
             }
-            workspace.apply_adoptions();
+            sync::overlay_pending(workspace);
+            workspace.queue_where(&structure.live.where_updates);
             workspace.prune_adoptions();
             Ok(((), Write::IfChanged))
         })
         .await?;
         preserve_focus(&mut self.workspace, &memory);
         Ok(())
+    }
+
+    /// 追加一条或多条待同步操作；不改变本地结构。
+    pub async fn enqueue_ops(
+        &mut self,
+        docs: &Documents<'_>,
+        kinds: Vec<SharedOpKind>,
+    ) -> Result<(), Error> {
+        self.mutate_checked(docs, async |workspace| {
+            for kind in kinds.iter().cloned() {
+                workspace.push_shared_op(kind);
+            }
+            Ok(())
+        })
+        .await
     }
 
     /// 重读共享文档，使用最新结构与仍有效的本地焦点。
@@ -330,6 +397,7 @@ impl State {
 
     /// 用外部结构收敛，同时保留仍引用同一终端的本地焦点。
     pub fn merge(&mut self, mut incoming: Workspace) {
+        sync::overlay_pending(&mut incoming);
         preserve_focus(&mut incoming, &self.workspace);
         self.workspace = incoming;
     }

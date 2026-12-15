@@ -15,6 +15,10 @@ use crate::workspace::model::{Dir, Leaf, Node, Space, Split, Tab, Workspace};
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Inventory {
     addresses: BTreeSet<String>,
+    pub version: Option<u64>,
+    pub where_updates: Vec<(String, String, Option<String>)>,
+    pub created: std::collections::BTreeMap<String, u64>,
+    labels: std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
 }
 
 impl Inventory {
@@ -26,12 +30,50 @@ impl Inventory {
     {
         Inventory {
             addresses: addresses.into_iter().map(Into::into).collect(),
+            ..Default::default()
         }
+    }
+
+    /// 从终端记录构造，同时保留标签用于升级核对。
+    pub fn from_terminals(terminals: &[hc_proto::terminal::Terminal]) -> Inventory {
+        Inventory {
+            version: None,
+            where_updates: Vec::new(),
+            created: terminals.iter().map(|t| (t.address.clone(), t.created_ms)).collect(),
+            addresses: terminals.iter().map(|t| t.address.clone()).collect(),
+            labels: terminals
+                .iter()
+                .map(|t| (t.address.clone(), t.labels.clone()))
+                .collect(),
+        }
+    }
+
+    /// 从终端地址与标签构造（测试与离线核对用）。
+    pub fn from_labeled<I, S>(items: I) -> Inventory
+    where
+        I: IntoIterator<Item = (S, std::collections::BTreeMap<String, String>)>,
+        S: Into<String>,
+    {
+        let mut inventory = Inventory::default();
+        for (address, labels) in items {
+            let address = address.into();
+            inventory.addresses.insert(address.clone());
+            inventory.labels.insert(address, labels);
+        }
+        inventory
     }
 
     /// 终端是否在 inventory 中。
     pub fn contains(&self, terminal: &str) -> bool {
         self.addresses.contains(terminal)
+    }
+
+    /// 终端的标签；来源只有地址时为空。
+    pub fn labels(
+        &self,
+        terminal: &str,
+    ) -> Option<&std::collections::BTreeMap<String, String>> {
+        self.labels.get(terminal)
     }
 }
 
@@ -145,6 +187,10 @@ impl AppStructure {
     /// 把采纳结果合并进本地结构：只重写 `spaces` 与其中 `order`。
     /// 结果与输入完全相等时返回 None。
     pub fn apply(&self, workspace: &Workspace) -> Option<Workspace> {
+        let closing = crate::workspace::sync::closing_terminals(workspace);
+        let pending = crate::workspace::sync::pending_terminals(workspace);
+        let pending_spaces = crate::workspace::sync::pending_space_ids(workspace);
+        let pending_tabs = crate::workspace::sync::pending_tab_ids(workspace);
         let mut passthrough_panes = BTreeSet::new();
         for space in &workspace.spaces {
             for tab in &space.tabs {
@@ -172,6 +218,19 @@ impl AppStructure {
         // app 没给名字的 space 继续用本地名字，它随首个 pane 所在项目更新。
         for (adopted, named) in self.spaces.iter().zip(&self.named) {
             let mut space = adopted.clone();
+            let mut tabs = Vec::new();
+            for mut tab in space.tabs.drain(..) {
+                let Some(tree) = prune_closing(tab.tree.clone(), &closing) else {
+                    continue;
+                };
+                tab.tree = tree;
+                fix_focus(&mut tab);
+                tabs.push(tab);
+            }
+            if tabs.is_empty() && !adopted.tabs.is_empty() {
+                continue;
+            }
+            space.tabs = tabs;
             if let Some(local) = workspace.space(&space.id) {
                 // 同一 space 的显式 checkout 优先于 app folder。
                 if local.worktree.is_some() {
@@ -180,25 +239,42 @@ impl AppStructure {
                 }
                 if !named {
                     space.label.clone_from(&local.label);
-                    space.custom_label = local.custom_label;
+                    space.custom_label = false;
                 }
-                // 同 id 的本地 tab 或 pane 还没被 app 列出时先留在原位，避免创建后到
-                // app 采纳之间本地结构丢项；终端仍存活是保留的前提。
-                merge_pending(&mut space, local, &adopted_terminals, &self.live);
+                // 同 id 的本地 tab 或 pane 还没被 app 列出时先留在原位；只有仍在待同步
+                // 操作里、且没有被移除/正在关闭的项才保留。
+                merge_pending(
+                    &mut space,
+                    local,
+                    &adopted_terminals,
+                    &self.live,
+                    &pending,
+                    &closing,
+                );
             }
             for tab in &mut space.tabs {
                 apply_right_click_passthrough(&mut tab.tree, &passthrough_panes);
                 if let Some(local) = workspace.tab(&space.id, &tab.id) {
                     tab.zoomed = local.zoomed;
                     tab.preserve_focus(local);
+                    let mut panes = Vec::new();
+                    tab.tree.panes(&mut panes);
+                    let labels: Vec<_> = panes.into_iter().filter_map(|(id, terminal)| {
+                        let leaf = local.tree.leaf(id)?;
+                        (leaf.terminal == terminal).then(|| (id.to_owned(), leaf.label.clone()))
+                    }).collect();
+                    for (id, label) in labels {
+                        if let Some(leaf) = super::ops::leaf_mut(&mut tab.tree, &id) {
+                            leaf.label = label;
+                        }
+                    }
                 }
             }
             spaces.push(space);
         }
 
-        // 本地其余 spaces 在后。app 形状的 space/tab 已随 labels 交给 app，只保留仍存活、
-        // 还没被 app 接住的本地 pane；非 app 形状的 space 是纯本地对象，沿用原有取舍。
-        // app 拥有而当前文档不再列出的 pane 一律丢弃，不因终端仍存活而复活。
+        // 本地其余 spaces 在后。非 app 形状的 space 是纯本地对象，沿用原有取舍；
+        // app 形状的对象只有在仍有待同步创建/分屏操作时才保留，避免残留标签复活已关闭对象。
         let adopted_spaces: BTreeSet<&str> =
             self.spaces.iter().map(|space| space.id.as_str()).collect();
         for local in &workspace.spaces {
@@ -206,17 +282,48 @@ impl AppStructure {
                 continue;
             }
             let mut space = local.clone();
-            let require_live = is_app_space_id(&local.id);
+            let app_shaped = is_app_space_id(&local.id);
+            if app_shaped
+                && !pending_spaces.contains(&local.id)
+                && !pending_tabs.iter().any(|(space, _)| *space == local.id)
+                && !pending.iter().any(|terminal| {
+                    local.tabs.iter().any(|tab| {
+                        tab_leaves_terminals(tab).iter().any(|t| t == terminal)
+                    })
+                })
+            {
+                continue;
+            }
             let mut tabs = Vec::new();
             for tab in &local.tabs {
-                let Some(tree) = prune_pending(
-                    tab.tree.clone(),
-                    &adopted_terminals,
-                    &self.live,
-                    require_live,
-                ) else {
+                let tree = if app_shaped {
+                    prune_pending_shared(
+                        tab.tree.clone(),
+                        &adopted_terminals,
+                        &self.live,
+                        &pending,
+                        &closing,
+                    )
+                } else {
+                    prune_pending(
+                        tab.tree.clone(),
+                        &adopted_terminals,
+                        &self.live,
+                        false,
+                        &closing,
+                    )
+                };
+                let Some(tree) = tree else {
                     continue;
                 };
+                if app_shaped
+                    && !pending_tabs.contains(&(local.id.clone(), tab.id.clone()))
+                    && !pending.iter().any(|terminal| {
+                        tab_leaves_terminals(tab).iter().any(|t| t == terminal)
+                    })
+                {
+                    continue;
+                }
                 let mut tab = tab.clone();
                 tab.tree = tree;
                 fix_focus(&mut tab);
@@ -475,14 +582,30 @@ fn merge_pending(
     local: &Space,
     adopted: &BTreeSet<String>,
     live: &Inventory,
+    pending_terms: &BTreeSet<String>,
+    closing: &BTreeSet<String>,
 ) {
     for tab in &mut space.tabs {
         let Some(local_tab) = local.tabs.iter().find(|item| item.id == tab.id) else {
             continue;
         };
-        // 只取本地还没被 app 列出的部分，保留它自己的 split 方向与比例；
-        // 与 app 的树并排时用一次 `Dir::H`/0.5 接到右侧，等 app 自己接纳后再以 app 布局为准。
-        let Some(pending) = prune_pending(local_tab.tree.clone(), adopted, live, true) else {
+        // 共享成员未变时，保留待提交 split 的实际插入点、方向和比例。
+        let published = tab_leaves_terminals(tab);
+        let local_terms = tab_leaves_terminals(local_tab);
+        if local_terms.iter().any(|t| pending_terms.contains(t) && !adopted.contains(t))
+            && local_terms.iter().filter(|t| adopted.contains(*t)).eq(published.iter())
+            && local_terms.iter().all(|t| !closing.contains(t) && (adopted.contains(t) || pending_terms.contains(t)))
+        {
+            tab.tree = local_tab.tree.clone();
+            continue;
+        }
+        let Some(pending) = prune_pending_shared(
+            local_tab.tree.clone(),
+            adopted,
+            live,
+            pending_terms,
+            closing,
+        ) else {
             continue;
         };
         let old = tab.tree.clone();
@@ -493,12 +616,18 @@ fn merge_pending(
             b: Box::new(pending),
         });
     }
-    // app 还没列出、但已经带 app 形状 id 的本地 tab（新建 tab 后到 app 采纳之间）。
+    // app 还没列出、但已经有待同步创建操作的本地 tab（新建 tab 后到 app 采纳之间）。
     for local_tab in &local.tabs {
         if space.tabs.iter().any(|tab| tab.id == local_tab.id) {
             continue;
         }
-        let Some(tree) = prune_pending(local_tab.tree.clone(), adopted, live, true) else {
+        let Some(tree) = prune_pending_shared(
+            local_tab.tree.clone(),
+            adopted,
+            live,
+            pending_terms,
+            closing,
+        ) else {
             continue;
         };
         let mut tab = local_tab.clone();
@@ -508,25 +637,27 @@ fn merge_pending(
     }
 }
 
-/// 保留还没被 app 接住的本地 pane：去掉 app 已列出的终端、app 形状的 pane，
-/// 以及（共享对象里）终端已不在 inventory 的 pane。
+/// 保留还没被 app 接住的本地 pane：去掉 app 已列出的终端、app 形状的 pane、
+/// 正在关闭的终端，以及（共享对象里）终端已不在 inventory 的 pane。
 fn prune_pending(
     node: Node,
     adopted: &BTreeSet<String>,
     live: &Inventory,
     require_live: bool,
+    closing: &BTreeSet<String>,
 ) -> Option<Node> {
     match node {
         Node::Leaf(leaf) => {
             let keep = !adopted.contains(&leaf.terminal)
+                && !closing.contains(&leaf.terminal)
                 && !is_app_block_id(&leaf.pane)
                 && (!require_live || live.contains(&leaf.terminal));
             keep.then_some(Node::Leaf(leaf))
         }
         Node::Split(split) => {
             match (
-                prune_pending(*split.a, adopted, live, require_live),
-                prune_pending(*split.b, adopted, live, require_live),
+                prune_pending(*split.a, adopted, live, require_live, closing),
+                prune_pending(*split.b, adopted, live, require_live, closing),
             ) {
                 (Some(a), Some(b)) => Some(Node::Split(Split {
                     dir: split.dir,
@@ -538,6 +669,69 @@ fn prune_pending(
             }
         }
     }
+}
+
+/// 只保留仍在待同步操作里的本地 pane。
+fn prune_pending_shared(
+    node: Node,
+    adopted: &BTreeSet<String>,
+    live: &Inventory,
+    pending_terms: &BTreeSet<String>,
+    closing: &BTreeSet<String>,
+) -> Option<Node> {
+    match node {
+        Node::Leaf(leaf) => {
+            let private = leaf.overlay.is_some() || leaf.terminal.contains('/');
+            let keep = (private || pending_terms.contains(&leaf.terminal))
+                && !adopted.contains(&leaf.terminal)
+                && !closing.contains(&leaf.terminal);
+            keep.then_some(Node::Leaf(leaf))
+        }
+        Node::Split(split) => {
+            match (
+                prune_pending_shared(*split.a, adopted, live, pending_terms, closing),
+                prune_pending_shared(*split.b, adopted, live, pending_terms, closing),
+            ) {
+                (Some(a), Some(b)) => Some(Node::Split(Split {
+                    dir: split.dir,
+                    ratio: split.ratio,
+                    a: Box::new(a),
+                    b: Box::new(b),
+                })),
+                (a, b) => a.or(b),
+            }
+        }
+    }
+}
+
+fn prune_closing(node: Node, closing: &BTreeSet<String>) -> Option<Node> {
+    match node {
+        Node::Leaf(leaf) => {
+            (!closing.contains(&leaf.terminal)).then_some(Node::Leaf(leaf))
+        }
+        Node::Split(split) => match (
+            prune_closing(*split.a, closing),
+            prune_closing(*split.b, closing),
+        ) {
+            (Some(a), Some(b)) => Some(Node::Split(Split {
+                dir: split.dir,
+                ratio: split.ratio,
+                a: Box::new(a),
+                b: Box::new(b),
+            })),
+            (a, b) => a.or(b),
+        },
+    }
+}
+
+fn tab_leaves_terminals(tab: &Tab) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut panes = Vec::new();
+    tab.tree.panes(&mut panes);
+    for (_, terminal) in panes {
+        out.push(terminal.to_string());
+    }
+    out
 }
 
 /// 焦点 pane 被裁掉时落到树里的第一个 pane。
@@ -592,6 +786,16 @@ pub fn new_app_space_id() -> String {
 /// 新 tab 的 app 兼容 id：`tb` + 32 位小写十六进制。
 pub fn new_app_tab_id() -> String {
     new_app_id("tb")
+}
+
+/// 新 pane/block 的 app 兼容 id：`p` + 32 位小写十六进制。
+pub fn new_app_pane_id() -> String {
+    new_app_id("p")
+}
+
+/// 新容器节点的 id：`n` + 32 位小写十六进制。
+pub fn new_app_node_id() -> String {
+    new_app_id("n")
 }
 
 fn new_app_id(prefix: &str) -> String {

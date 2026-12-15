@@ -286,6 +286,14 @@ TUI 默认在启动后通过 `curl` 读取 GitHub 上的[发行清单](https://r
 update_check = false
 ```
 
+## 在桌面端离线时共享结构
+
+同一 core 和 session 上，hertc 会在后台更新 `herdr-app` doc。普通 space、tab 和 pane 的创建、显式命名、顺序、split、swap、比例和关闭结果都能同步。操作先在本地生效，其他客户端稍后看到结果。焦点、zoom 和临时命令 pane 留在本地。
+
+新建 terminal 沿用 `herdr.space` 和 `herdr.tab`。归属确认后，`where` 显示为 `BookuAI / dev` 或 `hertc / 2`。未命名的 space 在共享 doc 中保持空名。hertc 按首个 pane 所在项目显示，herdr-mobile 可按当前目录显示，home 可能显示为 `~`。要让两端使用相同的名字，可以显式命名 space 和 tab。
+
+共享写入失败时查看状态行。遇到同一字段冲突，先核对最新名字或布局，再决定是否重新编辑。连接中断时，已提交但未确认的操作保存在 `hertc.state`。正常退出最多等 2 秒，若仍有待同步项，重新连接原 core 和 session 即可继续。文档格式或容量错误需先解决，避免用旧备份覆盖共享 doc。同一 session 的 hertc 实例应一起升级。
+
 ## 常见问题
 
 ### 安装成功后找不到 hertc 或 hc

@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::worktree::model::WorktreeSpaceMembership;
+use crate::workspace::sync::{SharedMember, SharedOp};
 use crate::workspace::worktree::remove::WorktreeRemoval;
 
 /// 结构文档的 schema 版本。
@@ -40,6 +41,25 @@ pub struct Workspace {
     /// 删除 checkout 期间保留的操作及终端身份，与结构一起提交。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pending_worktree_remove: Vec<WorktreeRemoval>,
+    /// 已分配给普通共享操作的最大序号。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared_seq: Option<u64>,
+    /// 本地已提交、等待写入 `herdr-app` 或 `where` 的操作，按序号排列。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pending_shared: Vec<SharedOp>,
+    /// 两阶段关闭中已从本地结构移除、等待核实终端结果的成员。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pending_close: Vec<SharedMember>,
+    /// 是否已以共享文档为基准完成首次核对；旧文档缺省为假。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shared_initialized: bool,
+    /// 最近一次读取到的共享显式名（space/tab id 到 name），用于改名冲突前值。
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub shared_names: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub shared_created: BTreeMap<String, u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared_version: Option<u64>,
 }
 
 /// 一个 space：一组 tabs。
@@ -230,6 +250,13 @@ impl Workspace {
             last_id: None,
             adoptions: BTreeMap::new(),
             pending_worktree_remove: Vec::new(),
+            shared_seq: None,
+            pending_shared: Vec::new(),
+            pending_close: Vec::new(),
+            shared_initialized: false,
+            shared_names: BTreeMap::new(),
+            shared_created: BTreeMap::new(),
+            shared_version: None,
         }
     }
 

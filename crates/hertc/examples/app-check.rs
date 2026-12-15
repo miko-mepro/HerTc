@@ -667,19 +667,22 @@ async fn main() {
         serde_json::from_value(saved.value).expect("结构内容");
     check(
         &mut failures,
-        "2.5 结构文档 adoptions 记录 app space 新名",
-        saved_structure
-            .adoptions
-            .get(&app_space_id)
-            .is_some_and(|adoption| adoption.name == "renamed-app-space"),
+        "2.5 显式改名清除旧 adoptions 并入队共享改名",
+        !saved_structure.adoptions.contains_key(&app_space_id)
+            && !saved_structure.adoptions.contains_key(&app_tab_id)
+            && saved_structure.pending_shared.iter().any(|op| {
+                matches!(&op.kind, hertc::workspace::sync::SharedOpKind::RenameSpace { space, name, .. }
+                    if space == &app_space_id && name == "renamed-app-space")
+            })
+            && saved_structure.pending_shared.iter().any(|op| {
+                matches!(&op.kind, hertc::workspace::sync::SharedOpKind::RenameTab { tab, name, .. }
+                    if tab == &app_tab_id && name == "renamed-app-tab")
+            }),
     );
     check(
         &mut failures,
-        "2.5 结构文档 adoptions 记录 app tab 新名与 custom_label",
-        saved_structure
-            .adoptions
-            .get(&app_tab_id)
-            .is_some_and(|adoption| adoption.name == "renamed-app-tab" && adoption.custom_label),
+        "2.5 旧 adoptions 不再记录 app 改名",
+        saved_structure.adoptions.is_empty(),
     );
     let local_space = saved_structure
         .spaces

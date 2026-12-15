@@ -6,7 +6,8 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use hertc::workspace::adopt::{self, AppStructure, Inventory, is_app_space_id};
-use hertc::workspace::model::{Dir, Leaf, Node, Space, Tab};
+use hertc::workspace::model::{Dir, Leaf, Node, Space, Tab, Workspace};
+use hertc::workspace::sync::SharedOpKind;
 use hertc::workspace::ops::{DropTarget, OpError, Target};
 use hertc::workspace::state::{self, State};
 use hertc_engine::document::Documents;
@@ -609,6 +610,155 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             && after.workspace().tab(&local_space, &app_tab_id).unwrap()
                 .tree.terminal(&app_pane_id) == Some(local_address.as_str()),
     );
+
+    // 1.1/3.2 待同步操作：旧状态可读、同次 CAS、确认只移除精确项、容量失败不丢已提交项。
+    let legacy_ws: Workspace = serde_json::from_value(serde_json::json!({
+        "schema": 1,
+        "spaces": [{
+            "id": "sp-1", "order": 0, "label": "1",
+            "tabs": [{
+                "id": "tab-1", "order": 0, "label": "1", "zoomed": false,
+                "tree": {"leaf": {"pane": "pane-1", "terminal": "t-old"}},
+                "focus": "pane-1"
+            }]
+        }]
+    }))?;
+    check(
+        &mut failures,
+        "1.1 旧状态缺少待同步字段时按空读取",
+        legacy_ws.pending_shared.is_empty()
+            && legacy_ws.pending_close.is_empty()
+            && legacy_ws.shared_seq.is_none()
+            && !legacy_ws.shared_initialized
+            && legacy_ws.shared_names.is_empty(),
+    );
+    let fresh_space = format!("sp{:032x}", 0xbeef01u32);
+    let fresh_tab = format!("tb{:032x}", 0xbeef02u32);
+    let mut fresh = Workspace::with_terminal_in(&address, &fresh_space, &fresh_tab);
+    fresh.shared_names.insert(fresh_space.clone(), String::new());
+    fresh.shared_names.insert(fresh_tab.clone(), String::new());
+    let doc_now = docs.read(state::DOC).await?;
+    docs.write(state::DOC, serde_json::to_value(&fresh)?, doc_now.version).await?;
+    let mut queued = State::load(&docs, "t1").await?;
+    queued
+        .enqueue_ops(
+            &docs,
+            vec![
+                SharedOpKind::Where {
+                    terminal: "t-where-a".to_string(),
+                    value: "core / 1".to_string(),
+                    before: None,
+                },
+                SharedOpKind::Where {
+                    terminal: "t-where-b".to_string(),
+                    value: "core / 2".to_string(),
+                    before: None,
+                },
+            ],
+        )
+        .await?;
+    let reloaded = State::load(&docs, "t1").await?;
+    check(
+        &mut failures,
+        "1.1 待同步操作随本地变更同次 CAS 持久化",
+        reloaded.workspace().pending_shared.len() == 2
+            && reloaded.workspace().pending_where_ops() == 2,
+    );
+    let first = reloaded.workspace().pending_shared[0].clone();
+    let resolved = vec![first.clone()];
+    let current = docs.read(state::DOC).await?;
+    let mut latest: Workspace = serde_json::from_value(current.value.clone())?;
+    latest.remove_resolved_ops(&resolved);
+    docs.write(state::DOC, serde_json::to_value(&latest)?, current.version).await?;
+    let after_confirm = State::load(&docs, "t1").await?;
+    check(
+        &mut failures,
+        "3.2 确认只移除精确序号与内容的旧操作，不吞后续操作",
+        after_confirm.workspace().pending_shared.len() == 1
+            && matches!(
+                &after_confirm.workspace().pending_shared[0].kind,
+                SharedOpKind::Where { terminal, .. } if terminal == "t-where-b"
+            ),
+    );
+    let before_capacity = docs.read(state::DOC).await?;
+    let huge = serde_json::json!({
+        "schema": 1,
+        "spaces": [],
+        "pad": "x".repeat(1024 * 1024 + 16),
+    });
+    let capacity_failed = docs.write(state::DOC, huge, before_capacity.version).await.is_err();
+    let after_capacity = State::load(&docs, "t1").await?;
+    check(
+        &mut failures,
+        "1.1 容量失败不丢已提交的待同步项",
+        capacity_failed && after_capacity.workspace().pending_shared.len() == 1,
+    );
+
+    // 3.2 并发 CAS 冲突重放不重复排队同一改名。
+    let current = docs.read(state::DOC).await?;
+    let mut reset = fresh.clone();
+    reset.pending_shared.clear();
+    reset.shared_seq = None;
+    docs.write(state::DOC, serde_json::to_value(&reset)?, current.version).await?;
+    let mut first_state = State::load(&docs, "t1").await?;
+    let mut second_state = State::load(&docs, "t1").await?;
+    first_state
+        .mutate(&docs, |workspace| {
+            workspace.rename_space(&fresh_space, "same-name")?;
+            Ok(())
+        })
+        .await?;
+    second_state
+        .mutate(&docs, |workspace| {
+            workspace.rename_space(&fresh_space, "same-name")?;
+            Ok(())
+        })
+        .await?;
+    let merged = State::load(&docs, "t1").await?;
+    let rename_ops = merged
+        .workspace()
+        .pending_shared
+        .iter()
+        .filter(|op| matches!(op.kind, SharedOpKind::RenameSpace { .. }))
+        .count();
+    check(
+        &mut failures,
+        "1.1 并发冲突重放后同一改名不重复排队",
+        rename_ops == 1
+            && merged
+                .workspace()
+                .pending_shared
+                .iter()
+                .any(|op| matches!(&op.kind, SharedOpKind::RenameSpace { name, .. } if name == "same-name")),
+    );
+
+    // 4.1 自然结束路径把确认失效的共享引用加入清理操作。
+    let current = docs.read(state::DOC).await?;
+    let mut ended_ws = fresh.clone();
+    ended_ws.pending_shared.clear();
+    ended_ws.shared_seq = None;
+    docs.write(state::DOC, serde_json::to_value(&ended_ws)?, current.version).await?;
+    let mut ended_state = State::load(&docs, "t1").await?;
+    let ended_pane = ended_state.workspace().spaces[0].tabs[0].focus.clone();
+    let removed = state::forget_pane(
+        &docs,
+        &mut ended_state,
+        &fresh_space,
+        &fresh_tab,
+        &ended_pane,
+        &address,
+    )
+    .await?;
+    let close_queued = ended_state.workspace().pending_shared.iter().any(|op| {
+        matches!(&op.kind, SharedOpKind::Close { members }
+            if members.iter().any(|member| member.terminal == address))
+    });
+    check(
+        &mut failures,
+        "4.1 自然结束只清理确认失效的 terminal 引用",
+        removed && close_queued,
+    );
+
     for terminal in [&address, &local_address] {
         if let Err(error) = terminals.kill(terminal).await
             && !error.is_not_found()

@@ -84,13 +84,14 @@ use hertc::selection::geom;
 use hertc::selection::text::selection_text;
 use hertc::selection::word::word_at;
 use hertc::selection::{Point, Selection};
+use hertc::shared_sync::{SharedSync, SyncReport};
 use hertc::sound;
 use hertc::ui::tab_bar_status;
 use hertc::workspace::adopt;
 use hertc::workspace::model::{Dir, Nav, Rect, Workspace};
 use hertc::workspace::naming;
 use hertc::workspace::ops::{OpError, Target as StructureTarget};
-use hertc::workspace::{state, worktree as workspace_worktree};
+use hertc::workspace::{state, sync as workspace_sync, worktree as workspace_worktree};
 use hertc::worktree::model::{RawEntry, Source, WorktreeSpaceMembership};
 use hertc::worktree::probe as wt;
 use hertc_engine::attach::{Attached, StreamEvent};
@@ -194,6 +195,8 @@ enum UiEvent {
     PopupCommandDone(Result<PopupSnapshot, popup::Error>),
     /// 本机 opener 的启动或退出错误。
     OpenLinkFailed(String),
+    /// 共享结构后台同步任务的结果。
+    SharedSync(SyncReport),
 }
 
 enum PaneEvent {
@@ -1745,6 +1748,13 @@ async fn main() -> ExitCode {
     }
 }
 
+fn start_shared_sync(
+    endpoint: &Endpoint,
+) -> (SharedSync, mpsc::UnboundedReceiver<SyncReport>) {
+    let (tx, rx) = mpsc::unbounded_channel();
+    (SharedSync::start(endpoint.clone(), tx), rx)
+}
+
 async fn run(
     mut endpoint: Endpoint,
     app: &mut App<'static>,
@@ -1816,6 +1826,11 @@ async fn run(
 
     let mut jobs = EndpointJobs::new(&reader);
     jobs.configure_chrome(&config.ui, &mut tab_bar_status, &mut window_title);
+    let (shared_sync, mut sync_rx) = start_shared_sync(&endpoint);
+    let mut shared_sync = Some(shared_sync);
+    let mut shared_view = workspace_sync::SharedView::default();
+    let mut last_sync_fingerprint = app.pending_sync_fingerprint();
+    let mut where_sent: BTreeMap<String, String> = BTreeMap::new();
     let mut endpoint_error = None::<String>;
     let mut activation = None::<Activation>;
     let mut peek = None::<Peek>;
@@ -1900,7 +1915,10 @@ async fn run(
         report_app_error(&mut status, &mut status_until, error);
     }
     // 首帧之前采纳一次 app 结构，避免先显示本地结构再跳。
-    if adopt_app(&reader, app, &mut status, &mut status_until).await {
+    if let Some(entry) = endpoints.get(&active_endpoint)
+        && let Some(snapshot) = entry.snapshot.as_ref()
+        && adopt_app(&reader, snapshot, app, &mut status, &mut status_until,
+            &mut shared_view, &entry.git, &agents.records, &mut where_sent).await {
         render.mark_dirty();
     }
     if config.onboarding.unwrap_or(true) {
@@ -2264,6 +2282,7 @@ async fn run(
             .chain(peek.as_ref().and_then(Peek::deadline))
             .chain(render.next_frame_at())
             .chain(view.sync_wake())
+            .chain(app_due)
             .min()
             .map(|deadline| {
                 deadline
@@ -2312,6 +2331,7 @@ async fn run(
                     tokio::select! {
                         event = input.recv(), if !image_reading => event.map(UiEvent::Input),
                         Some(update) = endpoints.recv() => Some(UiEvent::Endpoint(update)),
+                        Some(report) = sync_rx.recv(), if shared_sync.is_some() => Some(UiEvent::SharedSync(report)),
                         event = jobs.rx.recv(), if online && !reader.is_closed() => event,
                         Some(result) = agents.rx.recv() => Some(result),
                         Some(result) = git_rx.recv() => Some(result),
@@ -2669,6 +2689,13 @@ async fn run(
                             endpoint = connection.endpoint().clone();
                             jobs = EndpointJobs::new(&reader);
                             jobs.configure_chrome(&config.ui, &mut tab_bar_status, &mut window_title);
+                            if let Some(worker) = shared_sync.take() {
+                                worker.stop();
+                            }
+                            let (worker, rx) = start_shared_sync(&endpoint);
+                            shared_sync = Some(worker);
+                            sync_rx = rx;
+                            where_sent.clear();
                             let unavailable = Terminals::new(&reader).exec_unavailable();
                             if config.ui.git && let Some(reason) = unavailable.as_deref() {
                                 set_status(&mut status, &mut status_until, format!("git：{reason}"));
@@ -2711,8 +2738,13 @@ async fn run(
                             }
                             render.mark_dirty();
                         }
-                        if app_doc && app_due.is_none() {
+                        if (app_doc || ended.is_some()) && app_due.is_none() {
                             app_due = Some(Instant::now() + APP_DEBOUNCE);
+                        }
+                        if (app_doc || state_doc || ended.is_some())
+                            && let Some(worker) = shared_sync.as_ref()
+                        {
+                            worker.wake(false);
                         }
                         if let Some(event) = ended
                             && let Some(terminal) = event.terminal.as_deref()
@@ -2749,6 +2781,9 @@ async fn run(
                             gesture.release(&mut view);
                         }
                         jobs.rx.close();
+                        if let Some(worker) = shared_sync.take() {
+                            worker.stop();
+                        }
                         worktree = WorktreeUi::new(Some(reason));
                         attachments.clear();
                         applied_rects.clear();
@@ -2847,6 +2882,14 @@ async fn run(
                 view = next_view;
                 jobs = EndpointJobs::new(&reader);
                 jobs.configure_chrome(&config.ui, &mut tab_bar_status, &mut window_title);
+                if let Some(worker) = shared_sync.take() {
+                    worker.stop();
+                }
+                let (worker, rx) = start_shared_sync(&endpoint);
+                shared_sync = Some(worker);
+                sync_rx = rx;
+                shared_view = workspace_sync::SharedView::default();
+                where_sent.clear();
                 let unavailable = Terminals::new(&reader).exec_unavailable();
                 worktree = WorktreeUi::new(unavailable);
                 integration.close();
@@ -3125,6 +3168,18 @@ async fn run(
                 }
                 render.mark_dirty();
             }
+            Ok(Some(UiEvent::SharedSync(report))) => {
+                if app.remove_resolved_shared(&report.resolved) {
+                    render.mark_dirty();
+                }
+                if !report.messages.is_empty() {
+                    app_due = Some(Instant::now() + APP_DEBOUNCE);
+                }
+                if let Some(message) = report.messages.first() {
+                    set_status(&mut status, &mut status_until, message.clone());
+                    render.mark_dirty();
+                }
+            }
             Ok(Some(UiEvent::OpenLinkFailed(error))) => {
                 set_status(
                     &mut status,
@@ -3144,13 +3199,24 @@ async fn run(
 
         if app_due.is_some_and(|due| Instant::now() >= due) {
             app_due = None;
-            if adopt_app(&reader, app, &mut status, &mut status_until).await {
+            if let Some(entry) = endpoints.get(&active_endpoint)
+                && let Some(snapshot) = entry.snapshot.as_ref()
+                && adopt_app(&reader, snapshot, app, &mut status, &mut status_until,
+                    &mut shared_view, &entry.git, &agents.records, &mut where_sent).await {
                 render.mark_dirty();
             }
         }
 
         // 焦点历史的唯一观察点：任何路径改变焦点都在这里记下变化前的目标。
         app.observe_focus();
+        let sync_fingerprint = app.pending_sync_fingerprint();
+        let flush_sync = app.take_sync_flush();
+        if sync_fingerprint != last_sync_fingerprint || flush_sync {
+            last_sync_fingerprint = sync_fingerprint;
+            if let Some(worker) = shared_sync.as_ref() {
+                worker.wake(flush_sync);
+            }
+        }
 
         if reload_requested {
             reload_requested = false;
@@ -3231,7 +3297,23 @@ async fn run(
         if let Some(entry) = endpoints.get(&active_endpoint) {
             let labels = derived_space_labels(app.workspace(), &entry.git, &agents.records);
             match app.apply_space_labels(&labels, &entry.git).await {
-                Ok(true) => render.mark_dirty(),
+                Ok(true) => {
+                    render.mark_dirty();
+                    if let Err(error) = reconcile_where(
+                        app,
+                        &shared_view,
+                        &entry.git,
+                        &agents.records,
+                        &mut where_sent,
+                        &mut status,
+                        &mut status_until,
+                        shared_sync.as_ref(),
+                    )
+                    .await
+                    {
+                        report_app_error(&mut status, &mut status_until, error);
+                    }
+                }
                 Ok(false) => {}
                 Err(error) => report_app_error(&mut status, &mut status_until, error),
             }
@@ -3361,6 +3443,24 @@ async fn run(
     let mut preferences = sidebar.preferences.clone();
     preferences.session = Some(connection_session(app));
     let _ = prefs::save(&prefs::path(), &preferences);
+    drop(input);
+    drop(_kitty_cleanup);
+    drop(screen);
+    let (doc_ops, where_ops) = app.pending_sync_counts();
+    let drained = if let Some(worker) = shared_sync.take() {
+        let done = worker.drain(Duration::from_secs(2)).await;
+        worker.stop();
+        done
+    } else {
+        doc_ops + where_ops == 0
+    };
+    if !drained {
+        let summary = app.pending_sync_summary();
+        eprintln!(
+            "共享结构同步未在退出前完成：待同步 {doc_ops} 项结构、{where_ops} 项 where{}",
+            if summary.is_empty() { String::new() } else { format!("（{summary}）") }
+        );
+    }
     Ok(())
 }
 
@@ -3368,42 +3468,47 @@ async fn run(
 /// 文档为空时结构照旧；读取或写入失败保留本地结构，并把原因写进状态行。
 async fn adopt_app(
     reader: &hc_proto::client::Client,
+    snapshot: &hertc::endpoint::EndpointSnapshot,
     app: &mut App<'_>,
     status: &mut String,
     status_until: &mut Option<Instant>,
+    shared_view: &mut workspace_sync::SharedView,
+    board: &GitBoard,
+    records: &BTreeMap<String, TerminalRecord>,
+    where_sent: &mut BTreeMap<String, String>,
 ) -> bool {
-    let doc = match Documents::new(reader).read(state::APP_DOC).await {
-        Ok(doc) => doc,
-        Err(error) => {
-            set_status(
-                status,
-                status_until,
-                format!("与 herdr-app 同步失败：{error}"),
-            );
-            return true;
-        }
-    };
-    if doc.value.is_null() {
+    let doc = &snapshot.app_doc;
+    if app.workspace().shared_version.is_some_and(|last| doc.version < last) {
         return false;
     }
-    let terminals = match Terminals::new(reader).list(false).await {
-        Ok(list) => list,
-        Err(error) => {
-            set_status(
-                status,
-                status_until,
-                format!("与 herdr-app 同步失败：{error}"),
-            );
-            return true;
-        }
-    };
-    let inventory = adopt::Inventory::from_addresses(
-        terminals.terminals.iter().map(|terminal| terminal.address.clone()),
-    );
+    if let Err(reason) = workspace_sync::validate_doc(&doc.value) {
+        set_status(status, status_until, format!("herdr-app 文档结构无效：{reason}"));
+        return true;
+    }
+    if doc.value.is_null() && app.workspace().shared_initialized && doc.version == 0 {
+        *shared_view = workspace_sync::SharedView::default();
+        return false;
+    }
+    let mut inventory = adopt::Inventory::from_terminals(&snapshot.terminals);
+    inventory.version = Some(doc.version);
+    *shared_view = workspace_sync::SharedView::from_doc(&doc.value);
+    let stale = stale_shared_terminals(reader, app, shared_view, &inventory).await;
+    if !stale.is_empty()
+        && let Err(error) = app.enqueue_shared_close(&stale).await
+    {
+        set_status(
+            status,
+            status_until,
+            format!("共享成员清理入队失败：{error}"),
+        );
+        return true;
+    }
+    inventory.where_updates = where_updates(app, shared_view, board, records, where_sent);
     let structure = adopt::read(&doc.value, &inventory);
     let changed = match app.adopt(&structure).await {
         Ok(changed) => changed,
         Err(error) => {
+            where_sent.clear();
             set_status(
                 status,
                 status_until,
@@ -3419,6 +3524,152 @@ async fn adopt_app(
         }
         None => changed,
     }
+}
+
+async fn stale_shared_terminals(
+    reader: &hc_proto::client::Client,
+    app: &App<'_>,
+    view: &workspace_sync::SharedView,
+    live: &adopt::Inventory,
+) -> Vec<String> {
+    let terminals = Terminals::new(reader);
+    let mut seen = BTreeSet::new();
+    let mut stale = Vec::new();
+    for placement in view.placements() {
+        let terminal = placement.terminal;
+        if terminal.contains('/')
+            || live.contains(terminal)
+            || app.is_pending_close(terminal)
+            || !seen.insert(terminal.to_string())
+        {
+            continue;
+        }
+        match terminals.get(terminal).await {
+            Ok(record) if record.address == terminal => {
+                if record.state == "finished" && !recoverable_terminal(&record)
+                    && app.workspace().shared_created.get(terminal).is_none_or(|id| *id == record.created_ms) {
+                    stale.push(terminal.to_string());
+                }
+            }
+            Err(error) if error.is_not_found() => stale.push(terminal.to_string()),
+            Ok(_) | Err(_) => {}
+        }
+    }
+    stale
+}
+
+fn recoverable_terminal(record: &TerminalRecord) -> bool {
+    record.keep
+        && matches!(
+            record.reason.as_deref(),
+            Some("lost" | "holder_lost" | "stopped_by_restart" | "spawn_pending")
+        )
+}
+
+fn auto_space_label(
+    space: &hertc::workspace::model::Space,
+    board: &GitBoard,
+    records: &BTreeMap<String, TerminalRecord>,
+) -> Option<String> {
+    let (pane, terminal) = space.first_pane()?;
+    match board.facts(pane) {
+        Some(facts) => Some(naming::project_label(Some(&facts.repo_root), None)),
+        None if board.no_repo(pane) => {
+            let cwd = records
+                .get(terminal)
+                .and_then(terminal_cwd)
+                .or(space.cwd.as_deref());
+            Some(naming::fallback_label(cwd))
+        }
+        None if !space.custom_label => Some(space.label.clone()),
+        None => {
+            let cwd = records
+                .get(terminal)
+                .and_then(terminal_cwd)
+                .or(space.cwd.as_deref());
+            Some(naming::fallback_label(cwd))
+        }
+    }
+}
+
+fn where_updates(
+    app: &App<'_>,
+    view: &workspace_sync::SharedView,
+    board: &GitBoard,
+    records: &BTreeMap<String, TerminalRecord>,
+    where_sent: &mut BTreeMap<String, String>,
+) -> Vec<(String, String, Option<String>)> {
+    let mut updates = Vec::new();
+    for placement in view.placements() {
+        let terminal = placement.terminal;
+        if terminal.contains('/') {
+            continue;
+        }
+        let Some(record) = records.get(terminal) else {
+            continue;
+        };
+        if record.state != "live" {
+            continue;
+        }
+        let space_name = if !placement.space.name.is_empty() {
+            placement.space.name.clone()
+        } else {
+            app.workspace()
+                .space(&placement.space.id)
+                .and_then(|space| auto_space_label(space, board, records))
+                .unwrap_or_else(|| {
+                    naming::fallback_label(
+                        (!placement.space.folder.is_empty())
+                            .then_some(placement.space.folder.as_str()),
+                    )
+                })
+        };
+        let tab_name = if !placement.tab.name.is_empty() {
+            placement.tab.name.clone()
+        } else {
+            placement.tab_number.to_string()
+        };
+        let desired = format!("{space_name} / {tab_name}");
+        let current = record.labels.get("where").cloned();
+        if current.as_deref() == Some(desired.as_str()) {
+            where_sent.insert(terminal.to_string(), desired);
+            continue;
+        }
+        if where_sent.get(terminal) == Some(&desired) {
+            continue;
+        }
+        updates.push((terminal.to_string(), desired.clone(), current));
+        where_sent.insert(terminal.to_string(), desired);
+    }
+    updates
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn reconcile_where(
+    app: &mut App<'_>,
+    view: &workspace_sync::SharedView,
+    board: &GitBoard,
+    records: &BTreeMap<String, TerminalRecord>,
+    where_sent: &mut BTreeMap<String, String>,
+    status: &mut String,
+    status_until: &mut Option<Instant>,
+    shared_sync: Option<&SharedSync>,
+) -> Result<(), hertc::app::Error> {
+    let updates = where_updates(app, view, board, records, where_sent);
+    if updates.is_empty() {
+        return Ok(());
+    }
+    if let Err(error) = app.enqueue_where(&updates).await {
+        for (terminal, _, _) in &updates {
+            where_sent.remove(terminal);
+        }
+        return Err(error);
+    }
+    if let Some(worker) = shared_sync {
+        worker.wake(false);
+    }
+    let _ = (status, status_until);
+    Ok(())
 }
 
 /// 把采纳的三类丢弃合成一条状态行；三类都为零时返回 `None`。
@@ -4958,6 +5209,7 @@ async fn handle_input(
                     *edge_scroll = None;
                     *edge_deadline = None;
                     if layout_drag {
+                        app.request_sync_flush();
                         return;
                     }
                     if let Some(state) = gesture.as_mut() {

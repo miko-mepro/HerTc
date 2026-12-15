@@ -6,4 +6,5 @@ pub mod model;
 pub mod naming;
 pub mod ops;
 pub mod state;
+pub mod sync;
 pub mod worktree;

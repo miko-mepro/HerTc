@@ -21,6 +21,7 @@ pub mod release_notes;
 pub mod render;
 pub mod runtime;
 pub mod selection;
+pub mod shared_sync;
 pub mod sound;
 pub mod ui;
 pub mod update;

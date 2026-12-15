@@ -8,10 +8,11 @@ use hertc_engine::{
     terminal::Terminals,
 };
 
-use crate::workspace::adopt::{self, AppStructure, Inventory, is_app_block_id};
+use crate::workspace::adopt::{self, AppStructure, Inventory, is_app_block_id, is_app_space_id, is_app_tab_id};
 use crate::workspace::model::{Leaf, Node, PaneEntry, Split, Tab, Workspace};
 use crate::workspace::ops::{OpError, Target};
 use crate::workspace::state::{self, Error, State};
+use crate::workspace::sync::{SharedMember, SharedOpKind};
 use crate::workspace::worktree;
 use crate::worktree::model::WorktreeSpaceMembership;
 
@@ -227,7 +228,7 @@ pub async fn execute(
     terminals: &Terminals<'_>,
     request: &CloseRequest,
 ) -> Result<(), CloseError> {
-    let (before, removed) = state
+    let (before, removed, shared_members) = state
         .mutate_checked(docs, async |workspace| {
             request.validate(workspace)?;
             if request.scope == Scope::Space {
@@ -244,6 +245,12 @@ pub async fn execute(
                 terminal_record(terminals, target, true).await?;
             }
             let before = workspace.clone();
+            let shared_members = collect_shared_members(&before, &request.panes);
+            for member in &shared_members {
+                if !workspace.pending_close.contains(member) {
+                    workspace.pending_close.push(member.clone());
+                }
+            }
             if request.group.is_empty() {
                 match &request.target {
                     Target::Space(space) => workspace.close_space(space)?,
@@ -256,7 +263,7 @@ pub async fn execute(
                 }
             }
             workspace.prune_adoptions();
-            Ok((before, workspace.clone()))
+            Ok((before, workspace.clone(), shared_members))
         })
         .await
         .map_err(CloseError::State)?;
@@ -281,6 +288,15 @@ pub async fn execute(
         }
     }
     if failed.is_empty() {
+        if let Err(error) = state
+            .mutate_checked(docs, async |workspace| {
+                finalize_close(workspace, &shared_members, &closed);
+                Ok(())
+            })
+            .await
+        {
+            return Err(CloseError::State(error));
+        }
         return Ok(());
     }
     let recovery = match state
@@ -310,6 +326,7 @@ pub async fn execute(
                     Err(error) => return Err(error),
                 }
             }
+            finalize_close(workspace, &shared_members, &closed);
             Ok(restore(
                 workspace,
                 &before,
@@ -333,6 +350,65 @@ pub async fn execute(
         failed,
         recovery,
     })
+}
+
+fn collect_shared_members(workspace: &Workspace, targets: &[Target]) -> Vec<SharedMember> {
+    let mut out = Vec::new();
+    for target in targets {
+        let Target::Pane { space, tab, pane, terminal, created_ms } = target else {
+            continue;
+        };
+        if terminal.contains('/') || !is_app_space_id(space) || !is_app_tab_id(tab) {
+            continue;
+        }
+        let Some(leaf) = workspace.tab(space, tab).and_then(|tab| tab.tree.leaf(pane)) else {
+            continue;
+        };
+        if leaf.overlay.is_some() {
+            continue;
+        }
+        out.push(SharedMember {
+            terminal: terminal.clone(),
+            created_ms: *created_ms,
+            space: Some(space.clone()),
+            tab: Some(tab.clone()),
+            pane: Some(pane.clone()),
+        });
+    }
+    out
+}
+
+pub(crate) fn finalize_close(workspace: &mut Workspace, members: &[SharedMember], closed: &[String]) {
+    let request_terms: BTreeSet<&str> = members.iter().map(|m| m.terminal.as_str()).collect();
+    workspace
+        .pending_close
+        .retain(|member| !request_terms.contains(member.terminal.as_str()));
+    let closed_members: Vec<SharedMember> = members
+        .iter()
+        .filter(|member| closed.iter().any(|terminal| terminal == &member.terminal))
+        .cloned()
+        .collect();
+    if closed_members.is_empty() {
+        return;
+    }
+    let already: BTreeSet<String> = workspace
+        .pending_shared
+        .iter()
+        .filter_map(|op| match &op.kind {
+            SharedOpKind::Close { members } => Some(
+                members.iter().map(|m| m.terminal.clone()).collect::<Vec<_>>(),
+            ),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    let fresh: Vec<SharedMember> = closed_members
+        .into_iter()
+        .filter(|member| !already.contains(&member.terminal))
+        .collect();
+    if !fresh.is_empty() {
+        workspace.push_shared_op(SharedOpKind::Close { members: fresh });
+    }
 }
 
 pub(super) async fn terminate(

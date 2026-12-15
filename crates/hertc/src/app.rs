@@ -1,6 +1,6 @@
 //! 应用编排：结构状态与 core 终端保持一致的唯一边界。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use hertc_engine::document::{self, Documents};
@@ -18,10 +18,11 @@ use crate::workspace::adopt::{
     self, is_app_space_id, is_app_tab_id, new_app_space_id, new_app_tab_id,
 };
 use crate::workspace::close::{self, CloseError, CloseRequest};
-use crate::workspace::model::{Adoption, Dir, Nav, PaneEntry, Rect, Workspace};
+use crate::workspace::model::{Dir, Nav, PaneEntry, Rect, Workspace};
 use crate::workspace::naming;
 use crate::workspace::ops::{DropTarget, OpError, Target as StructureTarget};
 use crate::workspace::state::{self, State};
+use crate::workspace::sync::{self, SharedOp, SharedOpKind};
 use crate::workspace::worktree;
 use crate::worktree::model::WorktreeSpaceMembership;
 
@@ -115,6 +116,8 @@ pub struct App<'a> {
     observed_focus: Option<FocusTarget>,
     /// 变化前的焦点目标，`last_pane` 跳回用；不进结构文档。
     previous_focus: Option<FocusTarget>,
+    /// 拖动结束时请求后台立即提交最终比例。
+    sync_flush: bool,
 }
 
 /// 一个焦点目标：space、tab 与 pane。
@@ -134,7 +137,27 @@ impl<'a> App<'a> {
         let empty = state::is_empty(&docs)
             .await
             .map_err(|error| Error::Document(document::Error::Call(error)))?;
-        let state = if empty {
+        let mut adopted = None;
+        if empty {
+            let doc = docs.read(state::APP_DOC).await
+                .map_err(|error| Error::Document(document::Error::Call(error)))?;
+            if !doc.value.is_null() && sync::validate_doc(&doc.value).is_ok() {
+                let list = terminals.list(false).await.map_err(Error::Terminal)?;
+                let mut inventory = adopt::Inventory::from_terminals(&list.terminals);
+                inventory.version = Some(doc.version);
+                let structure = adopt::read(&doc.value, &inventory);
+                if !structure.is_empty() {
+                    let mut initial = Workspace::with_terminal("");
+                    initial.spaces.clear();
+                    let mut state = State::load_with(&docs, &initial).await.map_err(Error::State)?;
+                    state.adopt(&docs, &structure).await.map_err(Error::State)?;
+                    adopted = Some(state);
+                }
+            }
+        }
+        let state = if let Some(state) = adopted {
+            state
+        } else if empty {
             // 首个 space/tab 也用 app 兼容 id 与标签，app 启动后能接住同一个终端。
             let space = new_app_space_id();
             let tab = new_app_tab_id();
@@ -148,14 +171,30 @@ impl<'a> App<'a> {
             .map_err(Error::State)?;
             // 首个 space 的 cwd 与名字都取自终端的真实起始目录。
             let label = derive_space_label(&terminals, Some(created.cwd.as_str())).await;
-            if let Some(space) = state.workspace_mut().spaces.first_mut() {
+            if let Some(space) = state.workspace_mut().space_mut(&space) {
                 space.cwd = Some(created.cwd.clone());
                 space.label = label;
             }
             state
-                .mutate(&docs, |_| Ok(()))
+                .mutate(&docs, |workspace| {
+                    if workspace.space(&space).is_some() {
+                        workspace.shared_created.insert(terminal.clone(), created.created_ms);
+                        sync::seed_initial(workspace);
+                    }
+                    Ok(())
+                })
                 .await
                 .map_err(Error::State)?;
+            if state.workspace().space(&space).is_none()
+                && let Ok(doc) = docs.read(state::APP_DOC).await
+                && !sync::SharedView::from_doc(&doc.value).placements().iter().any(|p| p.terminal == terminal)
+                && let Ok(record) = terminals.get(&terminal).await
+                && record.created_ms == created.created_ms && record.address == terminal
+                && let Err(error) = terminals.kill(&terminal).await
+                && !error.is_not_found()
+            {
+                return Err(Error::Terminal(error));
+            }
             state
         } else {
             State::load(&docs, "").await.map_err(Error::State)?
@@ -188,6 +227,7 @@ impl<'a> App<'a> {
             last_tabs: BTreeMap::new(),
             observed_focus: None,
             previous_focus: None,
+            sync_flush: false,
         }
     }
 
@@ -280,10 +320,14 @@ impl<'a> App<'a> {
             insert_app_labels(&mut params.labels, space, tab, params.on.as_deref());
         }
         let shared = !params.labels.is_empty();
-        let terminal = self.terminals.run(params).await.map_err(Error::Terminal)?.terminal.address;
+        let created = self.terminals.run(params).await.map_err(Error::Terminal)?.terminal;
+        let terminal = created.address;
         match self
             .state
             .mutate_targets(&self.docs, &self.terminals, std::slice::from_ref(target), |workspace| {
+                if shared && !overlay {
+                    workspace.shared_created.insert(terminal.clone(), created.created_ms);
+                }
                 if overlay {
                     workspace.split_overlay_at(space, tab, pane, &terminal)
                 } else {
@@ -346,31 +390,20 @@ impl<'a> App<'a> {
             insert_app_labels(&mut labels, space, tab_id, None);
         }
         let shared = !labels.is_empty();
-        let terminal = start(&self.terminals, cwd.as_deref(), None, labels)
-            .await?
-            .address;
+        let created = start(&self.terminals, cwd.as_deref(), None, labels).await?;
+        let terminal = created.address;
         match self
             .state
             .mutate_targets(&self.docs, &self.terminals, std::slice::from_ref(target), |workspace| {
+                if shared {
+                    workspace.shared_created.insert(terminal.clone(), created.created_ms);
+                }
                 let (tab, pane) = workspace.new_tab_named_with_id(
                     space,
                     label,
                     &terminal,
                     app_tab.as_deref(),
                 )?;
-                // 用户在这次创建里给的名字要记进 adoptions，否则 app 采纳后
-                // 把未命名的 app tab 按序号重命名会盖掉它。
-                if let Some(tab_id) = app_tab.as_deref()
-                    && let Some(name) = label.map(str::trim).filter(|name| !name.is_empty())
-                {
-                    workspace.adoptions.insert(
-                        tab_id.to_string(),
-                        Adoption {
-                            name: name.to_string(),
-                            custom_label: true,
-                        },
-                    );
-                }
                 Ok((tab, pane))
             })
             .await
@@ -596,15 +629,8 @@ impl<'a> App<'a> {
         self.state
             .mutate_targets(&self.docs, &self.terminals, &[target], |workspace| {
                 workspace.rename_space(&space, &label)?;
-                let name = label.trim();
-                if is_app_space_id(&space) && !name.is_empty() {
-                    workspace.adoptions.insert(
-                        space.clone(),
-                        Adoption {
-                            name: name.to_string(),
-                            custom_label: true,
-                        },
-                    );
+                if is_app_space_id(&space) {
+                    workspace.adoptions.remove(&space);
                 }
                 Ok(())
             })
@@ -633,19 +659,8 @@ impl<'a> App<'a> {
         self.state
             .mutate_targets(&self.docs, &self.terminals, &[target], |workspace| {
                 workspace.rename_tab(&space, &tab, &label)?;
-                let name = label.trim();
-                if is_app_tab_id(&tab) && !name.is_empty() {
-                    workspace.adoptions.insert(
-                        tab.clone(),
-                        Adoption {
-                            name: name.to_string(),
-                            custom_label: true,
-                        },
-                    );
-                    if let Some(target) = workspace.tab_mut(&space, &tab) {
-                        target.label = name.to_string();
-                        target.custom_label = true;
-                    }
+                if is_app_tab_id(&tab) {
+                    workspace.adoptions.remove(&tab);
                 }
                 Ok(())
             })
@@ -792,6 +807,97 @@ impl<'a> App<'a> {
             .map_err(Error::State)?;
         self.settle().await?;
         Ok(self.state.workspace() != &before)
+    }
+
+    /// 拖动或重排释放后请求后台立即提交，不受 100 ms 限频等待。
+    pub fn request_sync_flush(&mut self) {
+        self.sync_flush = true;
+    }
+
+    pub fn take_sync_flush(&mut self) -> bool {
+        std::mem::take(&mut self.sync_flush)
+    }
+
+    /// 移除后台同步任务已确认的操作（只更新内存，不回写文档）。
+    pub fn remove_resolved_shared(&mut self, resolved: &[SharedOp]) -> bool {
+        self.state.workspace_mut().remove_resolved_ops(resolved)
+    }
+
+    /// 追加待同步的 where 更新；同一 terminal 的未发送项合并为最新值。
+    pub async fn enqueue_where(
+        &mut self,
+        updates: &[(String, String, Option<String>)],
+    ) -> Result<(), Error> {
+        if updates.is_empty() {
+            return Ok(());
+        }
+        self.state
+            .mutate_checked(&self.docs, async |workspace| {
+                workspace.queue_where(updates);
+                Ok(())
+            })
+            .await
+            .map_err(Error::State)
+    }
+
+    /// 追加共享成员清理；已排队的同一 terminal 不重复追加。
+    pub async fn enqueue_shared_close(&mut self, terminals: &[String]) -> Result<(), Error> {
+        if terminals.is_empty() {
+            return Ok(());
+        }
+        self.state
+            .mutate_checked(&self.docs, async |workspace| {
+                let already: BTreeSet<String> = workspace
+                    .pending_shared
+                    .iter()
+                    .filter_map(|op| match &op.kind {
+                        SharedOpKind::Close { members } => Some(
+                            members.iter().map(|m| m.terminal.clone()).collect::<Vec<_>>(),
+                        ),
+                        _ => None,
+                    })
+                    .flatten()
+                    .collect();
+                let fresh: Vec<_> = terminals
+                    .iter()
+                    .filter(|terminal| !already.contains(*terminal))
+                    .map(|terminal| sync::SharedMember::terminal(terminal))
+                    .collect();
+                if !fresh.is_empty() {
+                    workspace.push_shared_op(SharedOpKind::Close { members: fresh });
+                }
+                Ok(())
+            })
+            .await
+            .map_err(Error::State)
+    }
+
+    pub fn pending_sync_fingerprint(&self) -> (u64, usize, usize) {
+        self.state.workspace().sync_fingerprint()
+    }
+
+    pub fn is_pending_close(&self, terminal: &str) -> bool {
+        self.state
+            .workspace()
+            .pending_close
+            .iter()
+            .any(|member| member.terminal == terminal)
+    }
+
+    pub fn pending_sync_counts(&self) -> (usize, usize) {
+        let workspace = self.state.workspace();
+        (workspace.pending_doc_ops(), workspace.pending_where_ops())
+    }
+
+    /// 当前待同步操作的简要列表，退出超时时报告。
+    pub fn pending_sync_summary(&self) -> String {
+        let workspace = self.state.workspace();
+        workspace
+            .pending_shared
+            .iter()
+            .map(|op| op.kind.summary())
+            .collect::<Vec<_>>()
+            .join("；")
     }
 
     /// 当前 tab 的聚焦 pane。
@@ -1359,6 +1465,7 @@ impl<'a> App<'a> {
             label,
             &terminal.address,
             &terminal.cwd,
+            terminal.created_ms,
             custom,
             ids,
             shared,
@@ -1378,6 +1485,7 @@ impl<'a> App<'a> {
             &label,
             &terminal.address,
             &terminal.cwd,
+            terminal.created_ms,
             false,
             Some((space, tab)),
             shared,
@@ -1394,6 +1502,7 @@ impl<'a> App<'a> {
         label: &str,
         address: &str,
         landed: &str,
+        created_ms: u64,
         custom: bool,
         ids: Option<(String, String)>,
         shared: bool,
@@ -1401,6 +1510,9 @@ impl<'a> App<'a> {
         let result = self
             .state
             .mutate(&self.docs, |workspace| {
+                if shared {
+                    workspace.shared_created.insert(address.to_owned(), created_ms);
+                }
                 let (space, tab, pane) = match ids.clone() {
                     Some((space, tab)) => {
                         workspace.new_space_with(label, address, Some(landed), space, tab)
@@ -1411,17 +1523,6 @@ impl<'a> App<'a> {
                     .space_mut(&space)
                     .expect("刚创建的 space")
                     .custom_label = custom;
-                // 普通新 space 的 id 已交给 app；用户给的名字先记进 adoptions，
-                // 防止 app 采纳后的自动名盖掉它。
-                if custom && is_app_space_id(&space) {
-                    workspace.adoptions.insert(
-                        space.clone(),
-                        Adoption {
-                            name: label.trim().to_string(),
-                            custom_label: true,
-                        },
-                    );
-                }
                 Ok((space, tab, pane))
             })
             .await;
@@ -1541,7 +1642,7 @@ impl<'a> App<'a> {
     /// 只用于创建失败后的清理判断，不参与在线探测或创建分流。
     async fn app_contains_terminal(&self, terminal: &str) -> bool {
         let Ok(doc) = self.docs.read(state::APP_DOC).await else {
-            return false;
+            return true;
         };
         if doc.value.is_null() {
             return false;

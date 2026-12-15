@@ -2,9 +2,10 @@
 //! 成员仲裁与 `apply` 的所有权规则。
 
 use hertc::workspace::adopt::{
-    is_app_pane_id, is_app_space_id, is_app_tab_id, read, Inventory,
+    is_app_pane_id, is_app_space_id, is_app_tab_id, read, AppStructure, Inventory,
 };
-use hertc::workspace::model::{Dir, Leaf, Node, Rect, Space, Tab, Workspace, SCHEMA};
+use hertc::workspace::model::{Adoption, Dir, Leaf, Node, Rect, Space, Tab, Workspace, SCHEMA};
+use hertc::workspace::sync::{self, ApplyResult, SharedOpKind};
 use serde_json::{json, Value};
 
 fn check(failures: &mut u32, what: &str, ok: bool) {
@@ -356,6 +357,13 @@ fn main() {
         schema: SCHEMA,
         last_id: None,
         pending_worktree_remove: Vec::new(),
+        shared_seq: None,
+        pending_shared: Vec::new(),
+        pending_close: Vec::new(),
+        shared_initialized: false,
+        shared_names: std::collections::BTreeMap::new(),
+        shared_created: Default::default(),
+        shared_version: None,
         spaces: vec![
             local_space(
                 &app_space_id,
@@ -515,6 +523,373 @@ fn main() {
             && applied.spaces[0].id == "spc59cc8a14d60e0fe09bac29fce909bc1",
     );
 
+
+    // 1.2 升级核对、旧 adoptions 与残留标签。
+    {
+        let sp = hex_id("sp", 100);
+        let tb = hex_id("tb", 100);
+        let term = "t100";
+        let mut ws = Workspace::with_terminal_in(term, &sp, &tb);
+        ws.shared_initialized = false;
+        ws.adoptions.insert(
+            sp.clone(),
+            Adoption {
+                name: "local-old".to_string(),
+                custom_label: true,
+            },
+        );
+        let labels = std::collections::BTreeMap::from([
+            ("herdr.space".to_string(), sp.clone()),
+            ("herdr.tab".to_string(), tb.clone()),
+        ]);
+        let structure = AppStructure {
+            spaces: vec![],
+            named: vec![],
+            dropped_missing: 0,
+            dropped_unknown: 0,
+            dropped_invalid_id: 0,
+            first_reason: None,
+            live: Inventory::from_labeled([(term, labels)]),
+        };
+        sync::migrate_pending(&mut ws, &structure);
+        let create = ws.pending_shared.iter().any(|op| {
+            matches!(&op.kind, SharedOpKind::CreateSpace { space, terminal, name, .. }
+                if space == &sp && terminal == term && name.is_empty())
+        });
+        let rename = ws
+            .pending_shared
+            .iter()
+            .any(|op| matches!(op.kind, SharedOpKind::RenameSpace { .. } | SharedOpKind::RenameTab { .. }));
+        check(
+            &mut failures,
+            "1.2 首次核对补齐可证的待采纳 space，旧 adoption 不外发",
+            ws.shared_initialized && create && !rename && ws.adoptions.contains_key(&sp),
+        );
+        let applied = structure.apply(&ws);
+        check(
+            &mut failures,
+            "1.2 首次补齐的待采纳对象在采纳后保留",
+            applied.as_ref().is_none_or(|next| next.space(&sp).is_some()),
+        );
+
+        let sp2 = hex_id("sp", 101);
+        let tb2 = hex_id("tb", 101);
+        let mut closed = Workspace::with_terminal_in("t101", &sp2, &tb2);
+        closed.shared_initialized = true;
+        let structure = AppStructure {
+            spaces: vec![],
+            named: vec![],
+            dropped_missing: 0,
+            dropped_unknown: 0,
+            dropped_invalid_id: 0,
+            first_reason: None,
+            live: Inventory::from_addresses(["t101"]),
+        };
+        let applied = structure.apply(&closed).expect("app 形状本地对象应被移除");
+        check(
+            &mut failures,
+            "1.2 残留标签不复活已移除的 app 对象",
+            applied.spaces.is_empty() && applied.pending_shared.is_empty(),
+        );
+    }
+
+    // 2.2/2.3 本地 diff 生成共享操作并在原始文档上应用。
+    {
+        let sp = hex_id("sp", 110);
+        let tb = hex_id("tb", 110);
+        let mut before = Workspace::with_terminal_in("t110", &sp, &tb);
+        before.spaces[0].cwd = Some("/srv/project".to_string());
+        let mut after = before.clone();
+        after.split(&sp, &tb, Dir::V, "t111").unwrap();
+        after.rename_space(&sp, "core").unwrap();
+        after.rename_tab(&sp, &tb, "dev").unwrap();
+        sync::record_local_changes(&mut after, &before);
+        let mut doc = Value::Null;
+        let create = SharedOpKind::CreateSpace {
+            space: sp.clone(),
+            tab: tb.clone(),
+            block: hex_id("p", 110),
+            terminal: "t110".to_string(),
+            folder: Some("/srv/project".to_string()),
+            name: String::new(),
+            tab_name: String::new(),
+            position: 0,
+        };
+        check(
+            &mut failures,
+            "2.1 空文档可以初始化创建 space",
+            sync::apply_op(&mut doc, &create) == ApplyResult::Applied
+                && sync::validate_doc(&doc).is_ok(),
+        );
+        let mut all_applied = true;
+        for op in &after.pending_shared {
+            if !matches!(
+                sync::apply_op(&mut doc, &op.kind),
+                ApplyResult::Applied | ApplyResult::Satisfied
+            ) {
+                all_applied = false;
+            }
+        }
+        let tab = &doc["spaces"][0]["tabs"][0];
+        check(
+            &mut failures,
+            "2.2/2.3 本地 split 与显式改名在共享文档生效",
+            all_applied
+                && doc["spaces"][0]["name"] == "core"
+                && tab["name"] == "dev"
+                && tab["root"]["children"][0]["type"] == "column"
+                && tab["root"]["children"][0]["children"].as_array().unwrap().len() == 2
+                && sync::validate_doc(&doc).is_ok(),
+        );
+
+        let mut private = Workspace::with_terminal("t112");
+        let private_before = private.clone();
+        let old_space = private.spaces[0].id.clone();
+        let old_tab = private.spaces[0].tabs[0].id.clone();
+        private.split(&old_space, &old_tab, Dir::H, "t113").unwrap();
+        sync::record_local_changes(&mut private, &private_before);
+        check(
+            &mut failures,
+            "2.2 旧本地 id 的创建不发布共享操作",
+            private.pending_shared.is_empty(),
+        );
+
+        let mut overlay = before.clone();
+        overlay
+            .split_overlay_at(&sp, &tb, "pane-1", "t114")
+            .unwrap();
+        sync::record_local_changes(&mut overlay, &before);
+        check(
+            &mut failures,
+            "2.2 临时命令 overlay pane 不发布",
+            overlay.pending_shared.is_empty(),
+        );
+    }
+
+    // 2.1 原始 JSON 校验、局部修改与不可无损映射。
+    {
+        let sp = hex_id("sp", 200);
+        let tb = hex_id("tb", 200);
+        let tb2 = hex_id("tb", 201);
+        let b1 = hex_id("p", 200);
+        let b2 = hex_id("p", 201);
+        let b3 = hex_id("p", 202);
+        let mut doc = Value::Null;
+        let create = SharedOpKind::CreateSpace {
+            space: sp.clone(),
+            tab: tb.clone(),
+            block: b1.clone(),
+            terminal: "t200".to_string(),
+            folder: Some("/srv/a".to_string()),
+            name: String::new(),
+            tab_name: String::new(),
+            position: 0,
+        };
+        check(
+            &mut failures,
+            "2.1 null 文档校验与创建",
+            sync::validate_doc(&doc).is_ok()
+                && sync::apply_op(&mut doc, &create) == ApplyResult::Applied,
+        );
+        doc["spaces"][0]["unknown_field"] = json!({"keep": true});
+        doc["spaces"][0]["tabs"][0]["root"]["floating"] = json!([
+            {"content": {"terminal": "t299"}, "x": 1}
+        ]);
+        let rename = SharedOpKind::RenameSpace {
+            space: sp.clone(),
+            before: String::new(),
+            name: "core".to_string(),
+        };
+        check(
+            &mut failures,
+            "2.1 改名局部修改并保留未知字段与 floating",
+            sync::apply_op(&mut doc, &rename) == ApplyResult::Applied
+                && doc["spaces"][0]["unknown_field"]["keep"] == true
+                && doc["spaces"][0]["tabs"][0]["root"]["floating"][0]["x"] == 1
+                && doc["spaces"][0]["name"] == "core",
+        );
+        check(
+            &mut failures,
+            "2.1 改名重复应用为已满足，前值不符报冲突",
+            sync::apply_op(&mut doc, &rename) == ApplyResult::Satisfied
+                && matches!(
+                    sync::apply_op(
+                        &mut doc,
+                        &SharedOpKind::RenameSpace {
+                            space: sp.clone(),
+                            before: "other".to_string(),
+                            name: "x".to_string(),
+                        },
+                    ),
+                    ApplyResult::Conflict(_)
+                ),
+        );
+        let split = SharedOpKind::Split {
+            space: sp.clone(),
+            tab: tb.clone(),
+            target_terminal: "t200".to_string(),
+            block: b2.clone(),
+            terminal: "t201".to_string(),
+            dir: Dir::H,
+            ratio: 0.5,
+        };
+        check(
+            &mut failures,
+            "2.1 split 在原始 row 上插入相邻 block",
+            sync::apply_op(&mut doc, &split) == ApplyResult::Applied
+                && doc["spaces"][0]["tabs"][0]["root"]["children"]
+                    .as_array()
+                    .unwrap()
+                    .len()
+                    == 2,
+        );
+        let resize = SharedOpKind::Resize {
+            space: sp.clone(),
+            tab: tb.clone(),
+            a: vec!["t200".to_string()],
+            b: vec!["t201".to_string()],
+            before: 0.5,
+            ratio: 0.3,
+        };
+        check(
+            &mut failures,
+            "2.1 比例修改按权重生效且可重复确认",
+            sync::apply_op(&mut doc, &resize) == ApplyResult::Applied
+                && sync::apply_op(&mut doc, &resize) == ApplyResult::Satisfied
+                && matches!(
+                    sync::apply_op(
+                        &mut doc,
+                        &SharedOpKind::Resize {
+                            space: sp.clone(),
+                            tab: tb.clone(),
+                            a: vec!["t200".to_string()],
+                            b: vec!["t201".to_string()],
+                            before: 0.9,
+                            ratio: 0.4,
+                        },
+                    ),
+                    ApplyResult::Conflict(_)
+                ),
+        );
+        let swap = SharedOpKind::Swap {
+            space: sp.clone(),
+            tab: tb.clone(),
+            terminal_a: "t200".to_string(),
+            terminal_b: "t201".to_string(),
+            a_before_b: false,
+        };
+        check(
+            &mut failures,
+            "2.1 swap 交换 block 并保留位置权重",
+            sync::apply_op(&mut doc, &swap) == ApplyResult::Applied
+                && doc["spaces"][0]["tabs"][0]["root"]["children"][0]["content"]["terminal"]
+                    == "t201",
+        );
+        // 涉及 floating 的比例调整无法无损映射，文档保持不变。
+        let before_unmappable = doc.clone();
+        let floating_resize = SharedOpKind::Resize {
+            space: sp.clone(),
+            tab: tb.clone(),
+            a: vec!["t201".to_string()],
+            b: vec!["t299".to_string()],
+            before: 0.5,
+            ratio: 0.4,
+        };
+        check(
+            &mut failures,
+            "2.1 涉及 floating 的比例调整报告无法无损映射",
+            matches!(
+                sync::apply_op(&mut doc, &floating_resize),
+                ApplyResult::Unmappable(_)
+            ) && doc == before_unmappable,
+        );
+        let create_tab = SharedOpKind::CreateTab {
+            space: sp.clone(),
+            tab: tb2.clone(),
+            block: b3.clone(),
+            terminal: "t202".to_string(),
+            name: "two".to_string(),
+            position: 1,
+        };
+        check(
+            &mut failures,
+            "2.1 创建第二个 tab 与非法/重复校验",
+            sync::apply_op(&mut doc, &create_tab) == ApplyResult::Applied
+                && sync::validate_doc(&doc).is_ok(),
+        );
+        let mut invalid = doc.clone();
+        invalid["spaces"][0]["tabs"][0]["root"]["children"][0]["id"] = json!("bad");
+        check(
+            &mut failures,
+            "2.1 非法 block id 与重复终端引用被校验拦下",
+            sync::validate_doc(&invalid).is_err()
+                && sync::validate_doc(&json!({"spaces": [{"id": "sp-1", "tabs": []}]})).is_err(),
+        );
+        let duplicate = json!({"spaces": [{"id": sp.clone(), "tabs": [{
+            "id": tb.clone(),
+            "root": {"type": "row", "children": [
+                {"type": "block", "id": b1.clone(), "content": {"terminal": "t1"}},
+                {"type": "block", "id": b2.clone(), "content": {"terminal": "t1"}}
+            ]}
+        }]}]});
+        check(
+            &mut failures,
+            "2.1 重复终端引用被校验拦下",
+            sync::validate_doc(&duplicate).is_err(),
+        );
+        // 关闭清理：删最后一个 tab 时收起 space；原本为空的 space 保留。
+        let close_all = SharedOpKind::Close {
+            members: vec![
+                sync::SharedMember::terminal("t201"),
+                sync::SharedMember::terminal("t200"),
+                sync::SharedMember::terminal("t202"),
+                sync::SharedMember::terminal("t299"),
+            ],
+        };
+        check(
+            &mut failures,
+            "2.1 关闭清理后无空壳且保留未知字段的节点规则",
+            sync::apply_op(&mut doc, &close_all) == ApplyResult::Applied
+                && doc["spaces"].as_array().unwrap().is_empty(),
+        );
+        let empty_space = json!({"spaces": [{
+            "id": sp.clone(), "name": "", "folder": "", "tabs": [], "mod": {"x": 1}
+        }]});
+        let mut preserved = empty_space.clone();
+        check(
+            &mut failures,
+            "2.1 原本为空的 space 与 mod 保留",
+            sync::apply_op(
+                &mut preserved,
+                &SharedOpKind::Close {
+                    members: vec![sync::SharedMember::terminal("missing")],
+                },
+            ) == ApplyResult::Satisfied
+                && preserved == empty_space,
+        );
+    }
+
+    // 2.3 移动与交换的本地 diff。
+    {
+        let sp = hex_id("sp", 300);
+        let tb1 = hex_id("tb", 300);
+        let tb2 = hex_id("tb", 301);
+        let mut before = Workspace::with_terminal_in("t300", &sp, &tb1);
+        before.new_tab_named_with_id(&sp, None, "t301", Some(&tb2)).unwrap();
+        let mut after = before.clone();
+        after.move_tab(&sp, &tb2, 0).unwrap();
+        sync::record_local_changes(&mut after, &before);
+        check(
+            &mut failures,
+            "2.3 tab 重排只生成一次移动且带前后相邻 id",
+            after.pending_shared.len() == 1
+                && matches!(&after.pending_shared[0].kind, SharedOpKind::MoveTab { tab, before_prev, before_next, after_prev, after_next, .. }
+                    if (tab == &tb2 && before_prev.as_deref() == Some(tb1.as_str()) && before_next.is_none()
+                        && after_prev.is_none() && after_next.as_deref() == Some(tb1.as_str()))
+                    || (tab == &tb1 && before_prev.is_none() && before_next.as_deref() == Some(tb2.as_str())
+                        && after_prev.as_deref() == Some(tb2.as_str()) && after_next.is_none())),
+        );
+    }
     println!("failures={failures}");
     if failures > 0 {
         std::process::exit(1);
