@@ -1,33 +1,60 @@
 {
   "revision": 0,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "core_min_version": "0.1.23",
   "core_protocol": 1,
-  "notes": "本次更新带来桌面端离线时的共享结构同步，并将版本提升到 1.0.0。\n\n- hertc 在后台维护 `herdr-app` 共享结构文档：桌面端离线时也能同步 space、tab、pane 的创建、显式命名、顺序、split、swap、比例调整和关闭结果。\n- 共享写入异步进行：本地操作先完成，后台按 core 串行提交，跨实例通过 CAS 合并；挂起、断线或异常退出后按原 session 恢复待同步操作。\n- 保留共享文档里的无关字段、`mod`、`floating` 和未知节点；无法安全映射时保留外部结果并提示。\n- 新增 `where` 标签，按共享显式名或项目名与 tab 序号维护，例如 `BookuAI / dev`、`hertc / 2`。\n- 继续沿用 `herdr.space` / `herdr.tab` 标签和两阶段关闭流程，旧状态可直接升级。",
+  "notes": "本次更新为宽屏展开侧栏新增 **Folder** 按钮与 **agents** 两行分组树。\n\n- **侧栏左下角 Folder 按钮**：宽布局展开侧栏且空间足够时，在左下角提供 2×2 点击区域（图标占 1×1，位于 `«` 同行左侧），点击异步打开松开鼠标时聚焦 pane 的实时工作目录（优先取 `foreground.cwd`，其次 `cwd`）。仅对可确认本机的有效目录调用系统资源管理器（支持 Linux、macOS、Windows、WSL），远程、断线或归属不明时弱化显示并提示原因。\n- **agents 区 `grouped` 分组树**：宽布局展开侧栏处于 `grouped` 模式且无自定义 `sort` 的 `agent_view` 时，按 `(endpoint, space)` 一层分组，默认仅展开当前 `space`，切换 `space` 或通过快捷键跳转时自动收敛并滚入视口；左键点击组头可手动展开/收起（当前 `space` 未变化时不弹回），折叠态活动组头承接高亮底色，组头右键静默不弹菜单。\n- **两行组头与紧凑子项**：组头固定 2 行高，首行显示聚合最高优先级状态图标、`space` 名（多 endpoint 带标识）与 `▸` / `▾`，次行缩进按优先级汇总状态数量（支持中英文）；展开子项沿用 `├─` / `└─` / `│` 树线，未自定义 `rows` / `rows_by_agent` 时采用紧凑单行 `[state_icon, tab, agent]`（空 `tab` 省略），组内无 `row_gap`、组间保留 `agents.row_gap`。\n- **边界与兼容**：离线缓存分组同样以 `DIM` 样式分组并允许展开/收起；`priority` 模式、带自定义 `sort` 的 `agent_view`、`compact` 四列侧栏和单列移动布局保持平铺；折叠状态仅保存在运行期内存，不改动 `preferences.toml` 或既有配置键。",
   "announcement": null,
   "assets": {
     "linux-aarch64": {
-      "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/79b47490da09c03a3cdddb573b5022ef779caace/distribution/hertc-linux-aarch64",
-      "sha256": "07bed1e9d98803fc8d817c4ff863a5a62d2c9e70e03a9327d33301833812ad9b"
+      "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/5454f7471b600d5d6b83df94125441dcd2c508ab/distribution/hertc-linux-aarch64",
+      "sha256": "0c9241863f54939cf1e44c281376ddc58a2e37fee7115cb22cd3a708edf6420f"
     },
     "linux-x86_64": {
-      "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/79b47490da09c03a3cdddb573b5022ef779caace/distribution/hertc-linux-x86_64",
-      "sha256": "64e0fd0c374760453c517efa4ccb49c63f4cca4d3b029caffe3692b3f0eb10d1"
+      "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/5454f7471b600d5d6b83df94125441dcd2c508ab/distribution/hertc-linux-x86_64",
+      "sha256": "82d6dc88bae44db7d24ce1a856a18f7c3d014c0af49dd3a034faabe54ae26235"
     },
     "macos-aarch64": {
-      "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/79b47490da09c03a3cdddb573b5022ef779caace/distribution/hertc-macos-aarch64",
-      "sha256": "9d3d99687c8335a06318610407682354d1b7497e464a89ed6950ee03cfa323c1"
+      "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/5454f7471b600d5d6b83df94125441dcd2c508ab/distribution/hertc-macos-aarch64",
+      "sha256": "d6af9ccc1b2919ea058f5a09e84d6812e8484750b23dea2da9ebcb5427290927"
     },
     "macos-x86_64": {
-      "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/79b47490da09c03a3cdddb573b5022ef779caace/distribution/hertc-macos-x86_64",
-      "sha256": "f117f0997d04cb9dde84db3edfd98574fe96590eedcde32d6f7af4b759b098d4"
+      "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/5454f7471b600d5d6b83df94125441dcd2c508ab/distribution/hertc-macos-x86_64",
+      "sha256": "8ce81137a508330dc1fd82e8e253fefa670a0e897f3d7bd94cc2e6d2a9f204de"
     },
     "windows-x86_64": {
-      "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/79b47490da09c03a3cdddb573b5022ef779caace/distribution/hertc-windows-x86_64.exe",
-      "sha256": "8ee4f8b8adf6da25e06dd50e991dcf9eb9d9f299b8413ad6a01e3ad31306820b"
+      "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/5454f7471b600d5d6b83df94125441dcd2c508ab/distribution/hertc-windows-x86_64.exe",
+      "sha256": "2d5846e80afd4e568e9f93f7d3e80df1e81b1375952899731577884c93144d6f"
     }
   },
   "releases": {
+    "1.1.0": {
+      "revision": 0,
+      "version": "1.1.0",
+      "notes": "本次更新为宽屏展开侧栏新增 **Folder** 按钮与 **agents** 两行分组树。\n\n- **侧栏左下角 Folder 按钮**：宽布局展开侧栏且空间足够时，在左下角提供 2×2 点击区域（图标占 1×1，位于 `«` 同行左侧），点击异步打开松开鼠标时聚焦 pane 的实时工作目录（优先取 `foreground.cwd`，其次 `cwd`）。仅对可确认本机的有效目录调用系统资源管理器（支持 Linux、macOS、Windows、WSL），远程、断线或归属不明时弱化显示并提示原因。\n- **agents 区 `grouped` 分组树**：宽布局展开侧栏处于 `grouped` 模式且无自定义 `sort` 的 `agent_view` 时，按 `(endpoint, space)` 一层分组，默认仅展开当前 `space`，切换 `space` 或通过快捷键跳转时自动收敛并滚入视口；左键点击组头可手动展开/收起（当前 `space` 未变化时不弹回），折叠态活动组头承接高亮底色，组头右键静默不弹菜单。\n- **两行组头与紧凑子项**：组头固定 2 行高，首行显示聚合最高优先级状态图标、`space` 名（多 endpoint 带标识）与 `▸` / `▾`，次行缩进按优先级汇总状态数量（支持中英文）；展开子项沿用 `├─` / `└─` / `│` 树线，未自定义 `rows` / `rows_by_agent` 时采用紧凑单行 `[state_icon, tab, agent]`（空 `tab` 省略），组内无 `row_gap`、组间保留 `agents.row_gap`。\n- **边界与兼容**：离线缓存分组同样以 `DIM` 样式分组并允许展开/收起；`priority` 模式、带自定义 `sort` 的 `agent_view`、`compact` 四列侧栏和单列移动布局保持平铺；折叠状态仅保存在运行期内存，不改动 `preferences.toml` 或既有配置键。",
+      "assets": {
+        "linux-x86_64": {
+          "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/5454f7471b600d5d6b83df94125441dcd2c508ab/distribution/hertc-linux-x86_64",
+          "sha256": "82d6dc88bae44db7d24ce1a856a18f7c3d014c0af49dd3a034faabe54ae26235"
+        },
+        "linux-aarch64": {
+          "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/5454f7471b600d5d6b83df94125441dcd2c508ab/distribution/hertc-linux-aarch64",
+          "sha256": "0c9241863f54939cf1e44c281376ddc58a2e37fee7115cb22cd3a708edf6420f"
+        },
+        "macos-x86_64": {
+          "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/5454f7471b600d5d6b83df94125441dcd2c508ab/distribution/hertc-macos-x86_64",
+          "sha256": "8ce81137a508330dc1fd82e8e253fefa670a0e897f3d7bd94cc2e6d2a9f204de"
+        },
+        "macos-aarch64": {
+          "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/5454f7471b600d5d6b83df94125441dcd2c508ab/distribution/hertc-macos-aarch64",
+          "sha256": "d6af9ccc1b2919ea058f5a09e84d6812e8484750b23dea2da9ebcb5427290927"
+        },
+        "windows-x86_64": {
+          "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/5454f7471b600d5d6b83df94125441dcd2c508ab/distribution/hertc-windows-x86_64.exe",
+          "sha256": "2d5846e80afd4e568e9f93f7d3e80df1e81b1375952899731577884c93144d6f"
+        }
+      }
+    },
     "1.0.0": {
       "revision": 0,
       "version": "1.0.0",
