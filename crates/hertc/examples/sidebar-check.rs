@@ -5,13 +5,19 @@ use std::time::Instant;
 
 use hc_proto::terminal::Terminal as TerminalRecord;
 use hertc::agent::board::AgentBoard;
+use hertc::agent::view::{
+    AgentViewBuiltinField, AgentViewBuiltinSortField, AgentViewField, AgentViewFilter,
+    AgentViewSetParams, AgentViewSort, AgentViewSortField, AgentViewSortOrder, AgentViewValue,
+};
+use hertc::config::AgentPanelSort;
 use hertc::config::sidebar::{
     SidebarCondition, SidebarConfig, SidebarRule, SidebarToken, SidebarTokenKind, SidebarTokenStyle,
 };
+use hertc::endpoint::{ClientEndpointId, EndpointState, ProfileId};
 use hertc::git::board::{GitBoard, PanePlace};
 use hertc::git::probe::RepoFacts;
 use hertc::render::hits::{Hits, Surface};
-use hertc::render::sidebar::{self, SidebarFacts, SidebarRegion};
+use hertc::render::sidebar::{self, AgentGroupKey, SidebarFacts, SidebarRegion};
 use hertc::render::theme::Palette;
 use hertc::workspace::model::{Dir, Workspace};
 use hertc_agent::{Agent, AgentState};
@@ -258,15 +264,36 @@ fn draw_sidebar(
     split: f32,
     scroll: &mut sidebar::Scroll,
 ) -> (Vec<String>, Hits) {
+    let (rows, _, hits) = draw_sidebar_full(facts, width, height, active_tab, split, scroll, None);
+    (rows, hits)
+}
+
+fn draw_sidebar_full(
+    facts: &SidebarFacts<'_>,
+    width: u16,
+    height: u16,
+    active_tab: usize,
+    split: f32,
+    scroll: &mut sidebar::Scroll,
+    endpoints: Option<(&[EndpointState], &ClientEndpointId)>,
+) -> (Vec<String>, ratatui::buffer::Buffer, Hits) {
     let backend = TestBackend::new(width, height);
     let mut terminal = RatatuiTerminal::new(backend).expect("terminal");
     let mut hits = Hits::default();
     terminal
         .draw(|frame| {
-            hits = sidebar::render(frame, frame.area(), facts, active_tab, split, scroll, None);
+            hits = sidebar::render(
+                frame,
+                frame.area(),
+                facts,
+                active_tab,
+                split,
+                scroll,
+                endpoints,
+            );
         })
         .expect("draw");
-    let buffer = terminal.backend().buffer();
+    let buffer = terminal.backend().buffer().clone();
     let rows = (0..height)
         .map(|y| {
             (0..width)
@@ -274,7 +301,7 @@ fn draw_sidebar(
                 .collect()
         })
         .collect();
-    (rows, hits)
+    (rows, buffer, hits)
 }
 
 fn main() {
@@ -429,8 +456,12 @@ fn main() {
     );
     let mut scroll = sidebar::Scroll::default();
     let (_, initial) = draw_sidebar(&short_facts, 26, 16, 0, 0.5, &mut scroll);
-    *scroll.offset(SidebarRegion::Agents) = 1;
+    *scroll.offset(SidebarRegion::Agents) = 2;
     let (moved_rows, moved) = draw_sidebar(&short_facts, 26, 16, 0, 0.5, &mut scroll);
+    let beta_key = AgentGroupKey {
+        endpoint: None,
+        space: many.spaces[1].id.clone(),
+    };
     check(
         &mut failures,
         "3.1 两区同时溢出时各有 scrollbar，agent 滚动只移动本区行组",
@@ -438,9 +469,10 @@ fn main() {
             && initial.sidebar_agents_viewport.unwrap().scrollbar.is_some()
             && initial.sidebar_spaces == moved.sidebar_spaces
             && moved_rows[11].contains("beta")
-            && moved.surface_at(1, 11)
-                == Surface::SidebarAgent(many.spaces[1].tabs[0].focus.clone())
-            && moved.surface_at(1, 12) == Surface::Empty,
+            && moved_rows[12].contains("1 working")
+            && moved.surface_at(1, 11) == Surface::SidebarAgentGroup(beta_key.clone())
+            && moved.surface_at(1, 12) == Surface::SidebarAgentGroup(beta_key.clone())
+            && moved.surface_at(1, 13) == Surface::Empty,
     );
     *scroll.offset(SidebarRegion::Spaces) = 2;
     let (resized_rows, resized) = draw_sidebar(&short_facts, 18, 16, 0, 0.625, &mut scroll);
@@ -448,10 +480,13 @@ fn main() {
         &mut failures,
         "3.1 移动分隔线和改宽后夹紧 space 偏移，按绘制行命中",
         resized.sidebar_spaces_viewport.unwrap().metrics.offset == 1
-            && resized.sidebar_agents_viewport.unwrap().metrics.offset == 1
+            && resized.sidebar_agents_viewport.unwrap().metrics.offset == 2
             && resized_rows[2].contains("beta")
             && resized_rows[13].contains("beta")
+            && resized_rows[14].contains("1 working")
             && resized.surface_at(1, 2) == Surface::SidebarSpace(many.spaces[1].id.clone())
+            && resized.surface_at(1, 13) == Surface::SidebarAgentGroup(beta_key.clone())
+            && resized.surface_at(1, 14) == Surface::SidebarAgentGroup(beta_key)
             && resized.surface_at(16, 2) == Surface::SidebarScrollbar(SidebarRegion::Spaces)
             && resized.surface_at(1, 10) == Surface::SidebarSplitter
             && resized.surface_at(16, 15) == Surface::SidebarToggle,
@@ -1102,6 +1137,543 @@ fn main() {
         attention_footer.contains("● menu") && attention_footer.find("● menu").unwrap() + 6 == 25,
     );
     let _ = footer_pane;
+
+    // 2.3 agents 分组树：默认紧凑单行、聚合图标、空 space 省略、单 agent 建组
+    let mut tree_ws = Workspace::with_terminal("ta1");
+    let sp_a = tree_ws.spaces[0].id.clone();
+    tree_ws.rename_space(&sp_a, "hertc").unwrap();
+    let tab_a1 = tree_ws.spaces[0].tabs[0].id.clone();
+    let pane_a1 = tree_ws.spaces[0].tabs[0].focus.clone();
+    tree_ws.rename_tab(&sp_a, &tab_a1, "dev").unwrap();
+    let pane_a2 = tree_ws.split(&sp_a, &tab_a1, Dir::H, "ta2").unwrap();
+    let (sp_b, _, pane_b1) = tree_ws.new_space("api", "tb1", None);
+    let (sp_empty, _, _) = tree_ws.new_space("empty", "tc1", None);
+    let (_sp_d, _, pane_d1) = tree_ws.new_space("docs", "td1", None);
+    let make_tree_board = || {
+        board_with(&[
+            (&pane_a1, Some(Agent::Claude), AgentState::Working),
+            (&pane_a2, Some(Agent::Codex), AgentState::Idle),
+            (&pane_b1, Some(Agent::Claude), AgentState::Blocked),
+            (&pane_d1, Some(Agent::OpenCode), AgentState::Idle),
+        ])
+    };
+    let tree_board = make_tree_board();
+    let tree_config = SidebarConfig::default();
+    let tree_facts = make_facts(
+        &tree_ws,
+        0,
+        &tree_board,
+        &empty_git,
+        false,
+        now,
+        &empty_records,
+        &theme,
+        &tree_config,
+    );
+    let mut tree_scroll = sidebar::Scroll::default();
+    let (tree_rows, tree_buf, tree_hits) =
+        draw_sidebar_full(&tree_facts, 26, 24, 0, 0.35, &mut tree_scroll, None);
+    let agents_start = tree_hits.sidebar_agents_viewport.unwrap().body.y as usize;
+    let agents_slice = &tree_rows[agents_start..agents_start + 8];
+    let key_a = AgentGroupKey {
+        endpoint: None,
+        space: sp_a.clone(),
+    };
+    let key_b = AgentGroupKey {
+        endpoint: None,
+        space: sp_b.clone(),
+    };
+    check(
+        &mut failures,
+        "2.3 默认分组两行组头只展开活动 space，子项保持紧凑单行且空 space 不显示",
+        agents_slice[0].contains("hertc")
+            && agents_slice[0].contains('▾')
+            && agents_slice[1].contains("1 working · 1 idle")
+            && agents_slice[2].contains("├─")
+            && agents_slice[2].contains("dev · claude")
+            && agents_slice[3].contains("└─")
+            && agents_slice[3].contains("dev · codex")
+            && agents_slice[4].contains("api")
+            && agents_slice[4].contains('▸')
+            && agents_slice[5].contains("1 blocked")
+            && agents_slice[6].contains("docs")
+            && agents_slice[6].contains('▸')
+            && agents_slice[7].contains("1 idle")
+            && !tree_rows[agents_start..].iter().any(|row| row.contains("empty"))
+            && tree_hits.surface_at(5, agents_start as u16)
+                == Surface::SidebarAgentGroup(key_a.clone())
+            && tree_hits.surface_at(5, (agents_start + 1) as u16)
+                == Surface::SidebarAgentGroup(key_a.clone())
+            && tree_hits.surface_at(5, (agents_start + 2) as u16)
+                == Surface::SidebarAgent(pane_a1.clone())
+            && tree_hits.surface_at(5, (agents_start + 4) as u16)
+                == Surface::SidebarAgentGroup(key_b.clone())
+            && tree_hits.surface_at(5, (agents_start + 5) as u16)
+                == Surface::SidebarAgentGroup(key_b.clone()),
+    );
+    // 单 tab 无自定义名时省略 tab token
+    tree_scroll.toggle_agent_group(key_b.clone());
+    let (both_rows, _, both_hits) =
+        draw_sidebar_full(&tree_facts, 26, 24, 0, 0.35, &mut tree_scroll, None);
+    let b_header_y = agents_start + 4;
+    let b_child_y = agents_start + 6;
+    check(
+        &mut failures,
+        "2.3 手动展开非当前组不收起原组，无自定义 tab 名时省略 tab",
+        both_rows[agents_start].contains("hertc")
+            && both_rows[agents_start].contains('▾')
+            && both_rows[b_header_y].contains("api")
+            && both_rows[b_header_y].contains('▾')
+            && both_rows[b_header_y + 1].contains("1 blocked")
+            && both_rows[b_child_y].contains("└─")
+            && both_rows[b_child_y].contains("claude")
+            && !both_rows[b_child_y].contains(" · ")
+            && both_hits.surface_at(5, b_child_y as u16)
+                == Surface::SidebarAgent(pane_b1.clone()),
+    );
+    // 聚合最高优先级 state_icon：api 的 blocked 为 red
+    let api_icon_fg = tree_buf.cell((1, (agents_start + 4) as u16)).map(|c| c.fg);
+    check(
+        &mut failures,
+        "2.3 组头 state_icon 按组内最高优先级着色",
+        api_icon_fg == Some(theme.red),
+    );
+    // 切换到 space B：自动收起 A，只展开 B，聚焦子项获 active_row_bg
+    let facts_b = make_facts(
+        &tree_ws,
+        1,
+        &tree_board,
+        &empty_git,
+        false,
+        now,
+        &empty_records,
+        &theme,
+        &tree_config,
+    );
+    let (b_rows, b_buf, _) =
+        draw_sidebar_full(&facts_b, 26, 24, 0, 0.35, &mut tree_scroll, None);
+    check(
+        &mut failures,
+        "2.3 切换活动 space 后原组自动收起、新组展开且子项高亮",
+        b_rows[agents_start].contains("hertc")
+            && b_rows[agents_start].contains('▸')
+            && b_rows[agents_start + 2].contains("api")
+            && b_rows[agents_start + 2].contains('▾')
+            && b_rows[agents_start + 3].contains("1 blocked")
+            && b_rows[agents_start + 4].contains("└─")
+            && b_buf
+                .cell((5, (agents_start + 4) as u16))
+                .map(|c| c.bg)
+                == Some(theme.active_row_bg),
+    );
+    // 手动折叠当前活动组 B：保持折叠且两行组头整体承接 active_row_bg
+    tree_scroll.toggle_agent_group(key_b.clone());
+    let (folded_rows, folded_buf, _) =
+        draw_sidebar_full(&facts_b, 26, 24, 0, 0.35, &mut tree_scroll, None);
+    let (folded_again, _, _) =
+        draw_sidebar_full(&facts_b, 26, 24, 0, 0.35, &mut tree_scroll, None);
+    check(
+        &mut failures,
+        "2.3 手动折叠当前活动组后不弹回且两行组头整体承接 active_row_bg",
+        folded_rows[agents_start + 2].contains("api")
+            && folded_rows[agents_start + 2].contains('▸')
+            && folded_again[agents_start + 2].contains('▸')
+            && !folded_rows[agents_start + 4].contains("└─")
+            && folded_buf
+                .cell((5, (agents_start + 2) as u16))
+                .map(|c| c.bg)
+                == Some(theme.active_row_bg)
+            && folded_buf
+                .cell((5, (agents_start + 3) as u16))
+                .map(|c| c.bg)
+                == Some(theme.active_row_bg),
+    );
+    // 切到空 space C：全部可见分组收起；再切回 A：A 重新自动展开
+    let facts_empty = make_facts(
+        &tree_ws,
+        2,
+        &tree_board,
+        &empty_git,
+        false,
+        now,
+        &empty_records,
+        &theme,
+        &tree_config,
+    );
+    let (empty_rows, _, _) =
+        draw_sidebar_full(&facts_empty, 26, 24, 0, 0.35, &mut tree_scroll, None);
+    let (back_a_rows, _, _) =
+        draw_sidebar_full(&tree_facts, 26, 24, 0, 0.35, &mut tree_scroll, None);
+    check(
+        &mut failures,
+        "2.3 切入空 space 全部收起，切回含 agent 的 space 自动展开",
+        !empty_rows[agents_start..agents_start + 6]
+            .iter()
+            .any(|row| row.contains('▾') || row.contains("├─") || row.contains("└─"))
+            && back_a_rows[agents_start].contains("hertc")
+            && back_a_rows[agents_start].contains('▾')
+            && back_a_rows[agents_start + 2].contains("├─"),
+    );
+    let _ = sp_empty;
+
+    // 2.3 自动定位 reveal：滚动视口较短时切到靠后的 space 自动滚入可见区
+    let mut reveal_scroll = sidebar::Scroll::default();
+    let _ = draw_sidebar(&tree_facts, 26, 16, 0, 0.5, &mut reveal_scroll);
+    let facts_d = make_facts(
+        &tree_ws,
+        3,
+        &tree_board,
+        &empty_git,
+        false,
+        now,
+        &empty_records,
+        &theme,
+        &tree_config,
+    );
+    let (reveal_rows, _, reveal_hits) =
+        draw_sidebar_full(&facts_d, 26, 16, 0, 0.5, &mut reveal_scroll, None);
+    let reveal_body = reveal_hits.sidebar_agents_viewport.unwrap().body;
+    let visible_agents = &reveal_rows[reveal_body.y as usize..(reveal_body.y + reveal_body.h) as usize];
+    check(
+        &mut failures,
+        "2.3 切到靠后的 space 时 agents viewport 自动滚动定位目标组与子项",
+        visible_agents.iter().any(|row| row.contains("docs") && row.contains('▾'))
+            && visible_agents.iter().any(|row| row.contains("opencode")),
+    );
+
+    // 2.3 自定义多行 rows 与 row_gap：组内不插 row_gap（树线连续）、组间留 row_gap
+    let mut custom_tree_cfg = SidebarConfig::default();
+    custom_tree_cfg.agents.rows = vec![
+        vec![plain(SidebarTokenKind::StateIcon), plain(SidebarTokenKind::Tab)],
+        vec![plain(SidebarTokenKind::Agent)],
+    ];
+    custom_tree_cfg.agents.rows_customized = true;
+    custom_tree_cfg.agents.row_gap = 1;
+    let custom_tree_facts = make_facts(
+        &tree_ws,
+        0,
+        &tree_board,
+        &empty_git,
+        false,
+        now,
+        &empty_records,
+        &theme,
+        &custom_tree_cfg,
+    );
+    let mut custom_scroll = sidebar::Scroll::default();
+    let (custom_rows, _, custom_hits) =
+        draw_sidebar_full(&custom_tree_facts, 26, 28, 0, 0.3, &mut custom_scroll, None);
+    let c_start = custom_hits.sidebar_agents_viewport.unwrap().body.y as usize;
+    check(
+        &mut failures,
+        "2.3 自定义多行子项组内树线连续无 row_gap，组间保留 row_gap",
+        custom_rows[c_start].contains("hertc")
+            && custom_rows[c_start + 1].contains("1 working · 1 idle")
+            && custom_rows[c_start + 2].contains("├─")
+            && custom_rows[c_start + 2].contains("dev")
+            && custom_rows[c_start + 3].contains("│")
+            && custom_rows[c_start + 3].contains("claude")
+            && custom_rows[c_start + 4].contains("└─")
+            && custom_rows[c_start + 5].contains("codex")
+            && custom_rows[c_start + 6][..25].trim().is_empty()
+            && custom_rows[c_start + 7].contains("api"),
+    );
+
+    // 2.3 窄侧栏（18 列 + scrollbar）截断不溢出且保留图标与 ▸/▾
+    let mut narrow_ws = Workspace::with_terminal("nw1");
+    let nw_sp0 = narrow_ws.spaces[0].id.clone();
+    narrow_ws
+        .rename_space(&nw_sp0, "very-long-workspace-name-alpha")
+        .unwrap();
+    let nw_tab0 = narrow_ws.spaces[0].tabs[0].id.clone();
+    narrow_ws
+        .rename_tab(&nw_sp0, &nw_tab0, "super-long-tab-label")
+        .unwrap();
+    let mut nw_entries = vec![(
+        narrow_ws.spaces[0].tabs[0].focus.clone(),
+        Some(Agent::OpenCode),
+        AgentState::Working,
+    )];
+    for idx in 1..=5 {
+        let (_, _, p) = narrow_ws.new_space(
+            &format!("very-long-workspace-name-{idx}"),
+            &format!("nw{}", idx + 1),
+            None,
+        );
+        nw_entries.push((p, Some(Agent::Claude), AgentState::Idle));
+    }
+    let nw_board = board_with(
+        &nw_entries
+            .iter()
+            .map(|(p, a, s)| (p.as_str(), *a, *s))
+            .collect::<Vec<_>>(),
+    );
+    let nw_facts = make_facts(
+        &narrow_ws,
+        0,
+        &nw_board,
+        &empty_git,
+        false,
+        now,
+        &empty_records,
+        &theme,
+        &tree_config,
+    );
+    let mut nw_scroll = sidebar::Scroll::default();
+    let (nw_rows, _, nw_hits) =
+        draw_sidebar_full(&nw_facts, 18, 16, 0, 0.4, &mut nw_scroll, None);
+    let nw_body = nw_hits.sidebar_agents_viewport.unwrap().body;
+    let nw_y = nw_body.y as usize;
+    check(
+        &mut failures,
+        "2.3 窄侧栏带滚动条时两行组头与子项截断不溢出并保留状态图标与折叠符号",
+        nw_hits.sidebar_agents_viewport.unwrap().scrollbar.is_some()
+            && nw_rows[nw_y].contains('●')
+            && nw_rows[nw_y].contains('▾')
+            && nw_rows[nw_y].ends_with('│')
+            && nw_rows[nw_y + 1].contains("1 working")
+            && nw_rows[nw_y + 1].ends_with('│')
+            && nw_rows[nw_y + 2].contains("└─")
+            && nw_rows[nw_y + 2].contains('●')
+            && nw_rows[nw_y + 2].ends_with('│')
+            && nw_rows[nw_y..nw_y + usize::from(nw_body.h)]
+                .iter()
+                .all(|row| UnicodeWidthStr::width(row.as_str()) == 18),
+    );
+
+    // 2.3 离线 DIM 缓存分组与多 endpoint 组头标识
+    let remote_id = ClientEndpointId::Ssh(
+        ProfileId::parse("0123456789abcdef0123456789abcdef".to_string()).unwrap(),
+    );
+    let (mut remote_ws, r_sp, _, r_p1) = one_space("rt1");
+    remote_ws.rename_space(&r_sp, "remote-app").unwrap();
+    let r_tab = remote_ws.spaces[0].tabs[0].id.clone();
+    let r_p2 = remote_ws.split(&r_sp, &r_tab, Dir::H, "rt2").unwrap();
+    let remote_board = board_with(&[
+        (&r_p1, Some(Agent::Claude), AgentState::Blocked),
+        (&r_p2, Some(Agent::Codex), AgentState::Idle),
+    ]);
+    let local_ep = EndpointState::disconnected(
+        ClientEndpointId::Local,
+        "local",
+        Some(tree_ws.clone()),
+        make_tree_board(),
+    );
+    let remote_ep = EndpointState::disconnected(
+        remote_id.clone(),
+        "box",
+        Some(remote_ws),
+        remote_board,
+    );
+    let endpoints = [local_ep, remote_ep];
+    let mut fed_scroll = sidebar::Scroll::default();
+    let (fed_rows, fed_buf, fed_hits) = draw_sidebar_full(
+        &tree_facts,
+        30,
+        30,
+        0,
+        0.3,
+        &mut fed_scroll,
+        Some((&endpoints, &ClientEndpointId::Local)),
+    );
+    let remote_group_key = AgentGroupKey {
+        endpoint: Some(remote_id.clone()),
+        space: r_sp.clone(),
+    };
+    let remote_header_rect = fed_hits
+        .sidebar_agent_groups
+        .iter()
+        .find(|(_, key)| key == &remote_group_key)
+        .map(|(rect, _)| *rect);
+    fed_scroll.toggle_agent_group(remote_group_key.clone());
+    let (fed_exp_rows, fed_exp_buf, fed_exp_hits) = draw_sidebar_full(
+        &tree_facts,
+        30,
+        30,
+        0,
+        0.3,
+        &mut fed_scroll,
+        Some((&endpoints, &ClientEndpointId::Local)),
+    );
+    let remote_header_y = remote_header_rect.map(|r| r.y).unwrap_or(0);
+    let remote_header_dim = fed_buf
+        .cell((2, remote_header_y))
+        .is_some_and(|cell| cell.modifier.contains(Modifier::DIM) && cell.fg == theme.overlay0)
+        && fed_buf
+            .cell((4, remote_header_y + 1))
+            .is_some_and(|cell| cell.modifier.contains(Modifier::DIM) && cell.fg == theme.overlay0);
+    let remote_child_dim = fed_exp_buf
+        .cell((6, remote_header_y + 2))
+        .is_some_and(|cell| cell.modifier.contains(Modifier::DIM) && cell.fg == theme.overlay0);
+    check(
+        &mut failures,
+        "2.3 多 endpoint 两行组头带标识且离线缓存分组以 DIM 展示并支持展开",
+        remote_header_rect.is_some_and(|rect| rect.h == 2)
+            && fed_rows[remote_header_y as usize].contains("box · remote-app")
+            && fed_rows[remote_header_y as usize].contains('▸')
+            && fed_rows[(remote_header_y + 1) as usize].contains("1 blocked · 1 idle")
+            && remote_header_dim
+            && fed_exp_rows[remote_header_y as usize].contains('▾')
+            && fed_exp_rows[(remote_header_y + 2) as usize].contains("├─")
+            && remote_child_dim
+            && matches!(
+                fed_exp_hits.surface_at(5, remote_header_y + 2),
+                Surface::SidebarEndpointAgent(_)
+            ),
+    );
+
+    // 2.3 priority 与自定义 sort agent_view 回退平铺，切回 grouped 重新收敛
+    let mut prio_scroll = sidebar::Scroll::default();
+    let _ = draw_sidebar(&tree_facts, 26, 24, 0, 0.35, &mut prio_scroll);
+    prio_scroll.toggle_agent_group(key_b.clone());
+    let mut prio_facts = make_facts(
+        &tree_ws,
+        0,
+        &tree_board,
+        &empty_git,
+        false,
+        now,
+        &empty_records,
+        &theme,
+        &tree_config,
+    );
+    prio_facts.agent_panel_sort = AgentPanelSort::Priority;
+    let (prio_rows, _, prio_hits) =
+        draw_sidebar_full(&prio_facts, 26, 24, 0, 0.35, &mut prio_scroll, None);
+    let prio_body = prio_hits.sidebar_agents_viewport.unwrap().body;
+    let (back_grouped_rows, _, back_grouped_hits) =
+        draw_sidebar_full(&tree_facts, 26, 24, 0, 0.35, &mut prio_scroll, None);
+    check(
+        &mut failures,
+        "2.3 priority 回退平铺，切回 grouped 收敛为仅展开当前活动 space",
+        prio_hits.sidebar_agent_groups.is_empty()
+            && !prio_rows[prio_body.y as usize..(prio_body.y + prio_body.h) as usize]
+                .iter()
+                .any(|row| row.contains('▸') || row.contains('▾') || row.contains("├─"))
+            && !back_grouped_hits.sidebar_agent_groups.is_empty()
+            && back_grouped_rows[prio_body.y as usize].contains("hertc")
+            && back_grouped_rows[prio_body.y as usize].contains('▾')
+            && back_grouped_rows[prio_body.y as usize + 4].contains("api")
+            && back_grouped_rows[prio_body.y as usize + 4].contains('▸'),
+    );
+
+    let mut view_ep = EndpointState::disconnected(
+        ClientEndpointId::Local,
+        "local",
+        Some(tree_ws.clone()),
+        make_tree_board(),
+    );
+    view_ep
+        .set_agent_view(AgentViewSetParams {
+            source: "test".to_string(),
+            label: Some("sorted".to_string()),
+            filter: None,
+            sort: vec![AgentViewSort {
+                field: AgentViewSortField::Builtin(AgentViewBuiltinSortField::Attention),
+                order: AgentViewSortOrder::Desc,
+            }],
+        })
+        .unwrap();
+    let sorted_eps = [view_ep];
+    let mut view_scroll = sidebar::Scroll::default();
+    let (_, _, sorted_view_hits) = draw_sidebar_full(
+        &tree_facts,
+        26,
+        24,
+        0,
+        0.35,
+        &mut view_scroll,
+        Some((&sorted_eps, &ClientEndpointId::Local)),
+    );
+    let mut filter_only_ep = EndpointState::disconnected(
+        ClientEndpointId::Local,
+        "local",
+        Some(tree_ws.clone()),
+        make_tree_board(),
+    );
+    filter_only_ep
+        .set_agent_view(AgentViewSetParams {
+            source: "test".to_string(),
+            label: Some("blocked".to_string()),
+            filter: Some(AgentViewFilter::Eq {
+                field: AgentViewField::Builtin(AgentViewBuiltinField::Status),
+                value: AgentViewValue::String("blocked".to_string()),
+            }),
+            sort: Vec::new(),
+        })
+        .unwrap();
+    let filter_eps = [filter_only_ep];
+    let (_, _, filter_view_hits) = draw_sidebar_full(
+        &tree_facts,
+        26,
+        24,
+        0,
+        0.35,
+        &mut view_scroll,
+        Some((&filter_eps, &ClientEndpointId::Local)),
+    );
+    check(
+        &mut failures,
+        "2.3 带自定义 sort 的 agent_view 回退平铺，仅 filter 的 agent_view 保持分组",
+        sorted_view_hits.sidebar_agent_groups.is_empty()
+            && !sorted_view_hits.sidebar_agents.is_empty()
+            && filter_view_hits.sidebar_agent_groups.len() == 1
+            && filter_view_hits.sidebar_agent_groups[0].1.space == sp_b,
+    );
+
+    // 2.3 底部 Folder 预留隔离与 compact 侧栏平铺
+    let mut folder_scroll = sidebar::Scroll::default();
+    let (_, _, folder_hits) =
+        draw_sidebar_full(&nw_facts, 26, 24, 0, 0.35, &mut folder_scroll, None);
+    let folder_body = folder_hits.sidebar_agents_viewport.unwrap().body;
+    let mut overlap_folder_hits = folder_hits.clone();
+    overlap_folder_hits.sidebar_agent_groups.push((
+        hertc::workspace::model::Rect {
+            x: 0,
+            y: 22,
+            w: 25,
+            h: 2,
+        },
+        key_a.clone(),
+    ));
+    check(
+        &mut failures,
+        "2.3 底部 Folder 预留两行与 agent 分组命中隔离且图标优先级高于分组头",
+        !folder_hits.sidebar_icons.is_empty()
+            && folder_body.y + folder_body.h <= 22
+            && folder_hits
+                .sidebar_agent_groups
+                .iter()
+                .all(|(rect, _)| rect.y + rect.h <= 22)
+            && folder_hits
+                .sidebar_agents
+                .iter()
+                .all(|(rect, _)| rect.y + rect.h <= 22)
+            && matches!(folder_hits.surface_at(1, 22), Surface::SidebarIcon(_))
+            && matches!(folder_hits.surface_at(1, 23), Surface::SidebarIcon(_))
+            && matches!(overlap_folder_hits.surface_at(1, 22), Surface::SidebarIcon(_))
+            && matches!(overlap_folder_hits.surface_at(1, 23), Surface::SidebarIcon(_)),
+    );
+    let backend = TestBackend::new(4, 20);
+    let mut compact_terminal = RatatuiTerminal::new(backend).expect("compact");
+    let mut compact_hits = Hits::default();
+    compact_terminal
+        .draw(|frame| {
+            compact_hits = sidebar::render_collapsed(
+                frame,
+                frame.area(),
+                &tree_facts,
+                0,
+                &mut sidebar::Scroll::default(),
+                None,
+            );
+        })
+        .expect("compact draw");
+    check(
+        &mut failures,
+        "2.3 compact 四列侧栏保持平铺不建分组头",
+        compact_hits.sidebar_agent_groups.is_empty() && compact_hits.sidebar_agents.len() == 4,
+    );
 
     println!("failures={failures}");
     if failures > 0 {

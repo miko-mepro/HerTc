@@ -1462,6 +1462,7 @@ fn read_agents_sidebar(
                     diagnostics,
                 ) {
                     config.agents.rows = rows;
+                    config.agents.rows_customized = true;
                 }
             }
             "rows_by_agent" => read_rows_by_agent(text, value, config, diagnostics),

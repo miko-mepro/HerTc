@@ -48,6 +48,7 @@ pub enum Hit {
     SidebarSplitter,
     /// 命中 sidebar 展开或收起按钮。
     SidebarToggle,
+    SidebarIcon(crate::extensions::Icon),
     /// 命中 sidebar 某区的滚动条。
     SidebarScrollbar(SidebarRegion),
     /// 命中侧栏 footer 的 `new` 按钮。
@@ -92,6 +93,7 @@ pub fn hit(tree: &Node, area: Rect, x: u16, y: u16, gutter: bool) -> Hit {
         crate::render::hits::Surface::SidebarDivider => Hit::SidebarDivider,
         crate::render::hits::Surface::SidebarSplitter => Hit::SidebarSplitter,
         crate::render::hits::Surface::SidebarToggle => Hit::SidebarToggle,
+        crate::render::hits::Surface::SidebarIcon(icon) => Hit::SidebarIcon(icon),
         crate::render::hits::Surface::SidebarScrollbar(region) => Hit::SidebarScrollbar(region),
         crate::render::hits::Surface::SidebarNew => Hit::SidebarNew,
         crate::render::hits::Surface::SidebarMenu => Hit::SidebarMenu,
@@ -104,6 +106,7 @@ pub fn hit(tree: &Node, area: Rect, x: u16, y: u16, gutter: bool) -> Hit {
         crate::render::hits::Surface::MobileTarget(target) => Hit::MobileTarget(target),
         crate::render::hits::Surface::SidebarMachine { .. }
         | crate::render::hits::Surface::SidebarEndpointSpace { .. }
+        | crate::render::hits::Surface::SidebarAgentGroup(_)
         | crate::render::hits::Surface::SidebarEndpointAgent(_)
         | crate::render::hits::Surface::AgentSortToggle
         | crate::render::hits::Surface::SidebarWorktreeGroup { .. }
@@ -333,12 +336,14 @@ impl<'a> From<&'a crate::render::hits::Surface> for RightClickSurface<'a> {
             | crate::render::hits::Surface::Splitter(_)
             | crate::render::hits::Surface::SidebarMachine { .. }
             | crate::render::hits::Surface::SidebarEndpointSpace { .. }
+            | crate::render::hits::Surface::SidebarAgentGroup(_)
             | crate::render::hits::Surface::SidebarEndpointAgent(_)
             | crate::render::hits::Surface::AgentSortToggle
             | crate::render::hits::Surface::SidebarWorktreeGroup { .. }
             | crate::render::hits::Surface::SidebarDivider
             | crate::render::hits::Surface::SidebarSplitter
             | crate::render::hits::Surface::SidebarToggle
+            | crate::render::hits::Surface::SidebarIcon(_)
             | crate::render::hits::Surface::SidebarScrollbar(_)
             | crate::render::hits::Surface::SidebarNew
             | crate::render::hits::Surface::SidebarMenu

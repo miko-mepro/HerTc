@@ -139,24 +139,41 @@ impl Default for SpacesSidebar {
 pub struct AgentsSidebar {
     /// 每个 pane 的行。
     pub rows: Vec<SidebarRow>,
+    /// 配置文件是否显式设置了 `[ui.sidebar.agents] rows`。
+    pub rows_customized: bool,
     /// 按 agent 覆盖的行；键是 `agent_label` 的取值。
     pub rows_by_agent: BTreeMap<String, Vec<SidebarRow>>,
     /// 相邻 pane 之间空的行数。
     pub row_gap: u16,
 }
 
+/// `[ui.sidebar.agents]` 的默认平铺行模板。
+pub fn default_agent_rows() -> Vec<SidebarRow> {
+    vec![
+        vec![
+            token(SidebarTokenKind::StateIcon),
+            token(SidebarTokenKind::Machine),
+            token(SidebarTokenKind::Workspace),
+            token(SidebarTokenKind::Tab),
+        ],
+        vec![token(SidebarTokenKind::Agent)],
+    ]
+}
+
+/// `agents` 分组树在未自定义 `rows` / `rows_by_agent` 时使用的紧凑单行模板。
+pub fn default_grouped_agent_rows() -> Vec<SidebarRow> {
+    vec![vec![
+        token(SidebarTokenKind::StateIcon),
+        token(SidebarTokenKind::Tab),
+        token(SidebarTokenKind::Agent),
+    ]]
+}
+
 impl Default for AgentsSidebar {
     fn default() -> Self {
         Self {
-            rows: vec![
-                vec![
-                    token(SidebarTokenKind::StateIcon),
-                    token(SidebarTokenKind::Machine),
-                    token(SidebarTokenKind::Workspace),
-                    token(SidebarTokenKind::Tab),
-                ],
-                vec![token(SidebarTokenKind::Agent)],
-            ],
+            rows: default_agent_rows(),
+            rows_customized: false,
             rows_by_agent: BTreeMap::new(),
             row_gap: 0,
         }
@@ -170,6 +187,14 @@ impl AgentsSidebar {
             .map(hertc_agent::agent_label)
             .and_then(|label| self.rows_by_agent.get(label))
             .map_or(self.rows.as_slice(), Vec::as_slice)
+    }
+
+    /// 该 agent 是否未命中 `rows_by_agent` 且未自定义 `rows`。
+    pub fn uses_default_rows(&self, agent: Option<hertc_agent::Agent>) -> bool {
+        let has_override = agent
+            .map(hertc_agent::agent_label)
+            .is_some_and(|label| self.rows_by_agent.contains_key(label));
+        !has_override && !self.rows_customized && self.rows == default_agent_rows()
     }
 }
 

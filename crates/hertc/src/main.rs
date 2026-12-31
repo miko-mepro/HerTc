@@ -46,6 +46,7 @@ use hertc::endpoint::{
     ActivateEndpoint, ClientEndpointId, EndpointCatalog, EndpointChange, EndpointFocusTarget,
     EndpointRegistry, EndpointState, EndpointUpdate, MachineTarget,
 };
+use hertc::extensions;
 use hertc::git::board::{Finished, GitBoard, PanePlace, ProbeRequest};
 use hertc::git::probe::{self, RepoFacts};
 use hertc::graphics::{self, Graphics, GraphicsOp, Occluder, PaneView};
@@ -195,6 +196,7 @@ enum UiEvent {
     PopupCommandDone(Result<PopupSnapshot, popup::Error>),
     /// 本机 opener 的启动或退出错误。
     OpenLinkFailed(String),
+    ExtensionFailed(extensions::Failure),
     /// 共享结构后台同步任务的结果。
     SharedSync(SyncReport),
 }
@@ -2012,9 +2014,10 @@ async fn run(
                 (entry.status() != "online")
                     .then_some((entry.label.as_str(), entry.status(), entry.status()))
             });
-            let mut frame_status = endpoint_error.as_deref().unwrap_or(&status).to_owned();
-            if endpoint_error.is_some() && !status.is_empty() {
-                append_status(&mut frame_status, &status);
+            // 重连详情可能长于整行，先显示有时限的操作反馈。
+            let mut frame_status = status.clone();
+            if let Some(reason) = &endpoint_error {
+                append_status(&mut frame_status, reason);
             }
             if let Some(pending) = &activation
                 && let Some(entry) = endpoints.get(&pending.request.id)
@@ -2094,7 +2097,7 @@ async fn run(
                 &config.ui.toast,
                 notifications.visible(),
                 clipboard_feedback.is_some(),
-                (&endpoints, &active_endpoint),
+                (&endpoints, &active_endpoint, online && !reader.is_closed()),
                 peek.as_mut(),
                 popup_slot,
                 &mut cursor_memory,
@@ -2299,6 +2302,14 @@ async fn run(
                 })
         });
         let popup_modal = popup.is_some() || popup_pending.as_deref() == Some(app.tab());
+        let sidebar_interactive = config.ui.mouse_capture && outer_focus != Focus::Unfocused
+            && overlays.active().is_none() && !popup_modal && surface_hits.mobile_switcher.is_none()
+            && peek.is_none() && activation.is_none() && pane_mouse_gesture.is_none() && !link_pressed
+            && drag.is_none() && scroll_drag.is_none() && sidebar_drag.is_none() && reorder.is_none()
+            && gesture.as_ref().is_none_or(|g| g.phase == mouse::SelectionPhase::Done);
+        if sidebar.extensions.sync(sidebar_interactive, &active_endpoint, app.space(), &surface_hits) {
+            render.mark_dirty();
+        }
         let input_attachment = if !online || entry.snapshot.is_none() || reader.is_closed()
             || peek.is_some() || startup_overlay(&overlays)
         {
@@ -2335,6 +2346,7 @@ async fn run(
                         event = jobs.rx.recv(), if online && !reader.is_closed() => event,
                         Some(result) = agents.rx.recv() => Some(result),
                         Some(result) = git_rx.recv() => Some(result),
+                        Some(error) = sidebar.extensions.failure() => Some(UiEvent::ExtensionFailed(error)),
                         Some(update) = integration.rx.recv() => Some(UiEvent::Integration(update)),
                         result = async {
                             (&mut image_read.expect("图片正在读取").task).await
@@ -2398,6 +2410,7 @@ async fn run(
                 }
             }
             Ok(Some(UiEvent::Input(InputEvent::Resize))) => {
+                sidebar.extensions.cancel();
                 // 多次 resize 可能合并为一次事件，最终尺寸相同也要重建宿主网格。
                 full_redraw = true;
                 if let Some(state) = navigate.as_mut() {
@@ -2506,6 +2519,19 @@ async fn run(
                         pending_mouse.push_back(*mouse);
                         continue;
                     }
+                }
+                if let InputEvent::Mouse(mouse) = &event
+                    && let Some(changed) = sidebar.extensions.mouse(*mouse, &surface_hits, extensions::Facts {
+                        app,
+                        endpoint: endpoints.get(&active_endpoint).expect("活动 endpoint 已登记"),
+                        online: online && !reader.is_closed(),
+                        records: &agents.records,
+                    })
+                {
+                    if view.clear_link_hover() || changed {
+                        render.mark_dirty();
+                    }
+                    continue;
                 }
                 if !matches!(&event, InputEvent::Mouse(_))
                     && let Some(overlay) = overlays.active_mut()
@@ -3180,6 +3206,10 @@ async fn run(
                     render.mark_dirty();
                 }
             }
+            Ok(Some(UiEvent::ExtensionFailed(error))) => {
+                set_status(&mut status, &mut status_until, error.message().to_owned());
+                render.mark_dirty();
+            }
             Ok(Some(UiEvent::OpenLinkFailed(error))) => {
                 set_status(
                     &mut status,
@@ -3708,6 +3738,7 @@ struct Sidebar {
     preferences: prefs::Preferences,
     ui: config::Ui,
     scroll: sidebar::Scroll,
+    extensions: extensions::State,
     last_divider_click: Option<Instant>,
     preferences_endpoint: String,
 }
@@ -3727,6 +3758,7 @@ impl Sidebar {
             preferences,
             ui,
             scroll: sidebar::Scroll::default(),
+            extensions: extensions::State::default(),
             last_divider_click: None,
             preferences_endpoint,
         }
@@ -4421,6 +4453,7 @@ async fn handle_input(
                     surface_hits.surface_at(mouse.column, mouse.row),
                     Surface::SidebarMachine { .. }
                         | Surface::SidebarEndpointSpace { .. }
+                        | Surface::SidebarAgentGroup(_)
                         | Surface::SidebarEndpointAgent(_)
                         | Surface::AgentSortToggle
                         | Surface::SidebarScrollbar(_)
@@ -4939,6 +4972,9 @@ async fn handle_input(
                                 set_status(status, status_until, "machine 已变化".into());
                             }
                         }
+                        Surface::SidebarAgentGroup(key) => {
+                            sidebar.scroll.toggle_agent_group(key);
+                        }
                         Surface::SidebarAgent(pane) => match navigation.pane_target(app, &pane) {
                             Ok(target) => navigation.focus(target),
                             Err(error) => report_app_error(status, status_until, error),
@@ -5016,7 +5052,8 @@ async fn handle_input(
                                 report_app_error(status, status_until, error);
                             }
                         }
-                        Surface::MobileClose
+                        Surface::SidebarIcon(_)
+                        | Surface::MobileClose
                         | Surface::MobileTarget(_)
                         | Surface::Notification
                         | Surface::Overlay
@@ -6427,7 +6464,7 @@ fn draw(
     toast_config: &config::Toast,
     notification: Option<&notification::Card>,
     clipboard_feedback: bool,
-    (endpoints, active): (&EndpointRegistry, &ClientEndpointId),
+    (endpoints, active, online): (&EndpointRegistry, &ClientEndpointId, bool),
     peek: Option<&mut Peek>,
     popup: Option<&PopupPane>,
     cursor_memory: &mut HostCursorMemory,
@@ -6481,7 +6518,8 @@ fn draw(
                 outer: layout::from_ratatui(geometry.outer),
             }))
         });
-        let git = &endpoints.get(active).expect("活动 endpoint 已登记").git;
+        let endpoint = endpoints.get(active).expect("活动 endpoint 已登记");
+        let git = &endpoint.git;
         let git_view = chrome::GitView {
             board: git,
             enabled: git_enabled,
@@ -6531,6 +6569,12 @@ fn draw(
             agent_panel_sort,
             Some((endpoints.entries(), active)),
             menu.update_available || menu.integration_updates_available,
+        );
+        sidebar.extensions.draw(
+            &mut frame,
+            &surfaces.sidebar_icons,
+            theme,
+            extensions::Facts { app, endpoint, online, records },
         );
         if let Some(ReorderDrag::Tab {
             space,

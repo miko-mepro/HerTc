@@ -1262,6 +1262,7 @@ fn main() {
     focus_board.update(&first_pane, Some(Agent::Claude), AgentState::Working, now);
     focus_board.update(&second_pane, Some(Agent::Codex), AgentState::Working, now);
     let focus_buffer = render_buffer(100, 20, &focus_ws, 0, &focus_board);
+    let focus_text = buffer_text(&focus_buffer, 100, 20);
     let focus_space_style = style_of(&focus_buffer, 100, 20, "focus-space").expect("space style");
     let first_agent_style = style_of(&focus_buffer, 100, 20, "claude").expect("claude style");
     let second_agent_style = style_of(&focus_buffer, 100, 20, "codex").expect("codex style");
@@ -1281,6 +1282,15 @@ fn main() {
                 style.fg == Some(default_theme.overlay0)
                     && !style.add_modifier.contains(ratatui::style::Modifier::BOLD)
             }),
+    );
+    check(
+        &mut failures,
+        "2.7 grouped 宽布局侧栏展示两行分组头（含状态汇总与折叠符）及树线紧凑子项",
+        focus_text.contains("focus-space")
+            && focus_text.contains("2 working")
+            && focus_text.contains('▾')
+            && focus_text.contains("├─")
+            && focus_text.contains("└─"),
     );
 
     // 4.3 tab bar：标签居中、焦点 tab 反色、右侧新建按钮、标签不含状态标记与 git

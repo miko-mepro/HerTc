@@ -153,6 +153,18 @@ hertc --remote user@host --session demo
 
 在侧栏中可以上下拖动 space 调整顺序。项目名太长时，拖动侧栏边缘加宽，名称会随可用宽度重新显示。
 
+### 打开聚焦 pane 的目录
+
+展开侧栏，左键单击左下角与 `«` 同行的 **Folder**（``）。系统资源管理器会打开松开鼠标时聚焦 pane 的工作目录。切换 pane、tab 或 space 后，下一次点击会使用新聚焦 pane 的目录。
+
+例如，在 `/repo/shop` 执行 `cd docs` 后点击 Folder，会打开 `/repo/shop/docs`。执行 `cd ..` 后再次点击，会打开 `/repo/shop`。在 worktree 的 `/repo/feature/src` 中点击，会直接打开这个子目录。
+
+hertc 优先使用该 terminal 报告的非空 `foreground.cwd`，否则使用同一 terminal 的启动目录 `cwd`。目录无效时会在状态行提示原因，不会改用 space 的创建目录。
+
+Folder 只打开能确认属于本机的目录。远程 endpoint、受管 machine、断线或目录归属不明时，单击变暗的图标可在状态行查看原因。
+
+Folder 的点击区域为左下角 2×2 区域，图标仍只占一格，画在区域最下一行（与 `«` 同行、左侧留一列）。鼠标移到区域内任意一格，图标都会高亮；在区域内按下并释放（不要求同一格）触发一次。底部能为 2×2 区域预留两行、在按钮区域与 `«` 之间留出一列空白，且预留后 agent 正文至少还有两行时，才会显示 Folder。折叠、隐藏侧栏或使用单列布局时，图标隐藏。建议为外层 terminal 选用 Nerd Font Mono。hertc 测得字形宽度不是一列时会显示 `F`，无法自动识别字体缺字。
+
 ### 在侧栏管理 Git worktree
 
 想临时修一个紧急问题，又想保留当前目录里的修改？在宽屏侧栏右键点击 Git 项目的 space，选择 **New worktree**，为另一个分支准备独立目录。已有 checkout 时，选择 **Open worktree...** 打开它。
@@ -174,7 +186,7 @@ hertc --remote user@host --session demo
 
 ## 跟进 AI 助手
 
-让 Codex 在 `shop` 的 `review` 里审查改动，然后切到 `website`。侧栏的 **agents** 会列出识别到的助手及其状态。
+让 Codex 在 `shop` 的 `review` 里审查改动，然后切到 `website`。侧栏的 **agents** 会列出识别到的助手及其状态。宽屏展开侧栏处于 `grouped` 模式时，**agents** 按 `space` 一层分组（两行组头展示聚合状态与按优先级汇总的状态数量，组内子项保持紧凑单行），默认仅展开当前 `space`（切换 `space` 自动收敛并定位），左键点击组头可手动展开或收起；切到 `priority`、`compact` 侧栏或单列布局时保持平铺。
 
 <p align="center"><img src="assets/notification.png" width="348" alt="codex needs attention，位置为 shop · review · 1。"></p>
 

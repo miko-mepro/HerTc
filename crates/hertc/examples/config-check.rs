@@ -1549,7 +1549,69 @@ fn main() {
             .agents
             .rows_for_agent(Some(Agent::Claude))[0][0]
             .kind
-            == SidebarTokenKind::Agent,
+            == SidebarTokenKind::Agent
+            && config.ui.sidebar.agents.rows_customized
+            && !config.ui.sidebar.agents.uses_default_rows(Some(Agent::Claude))
+            && !config.ui.sidebar.agents.uses_default_rows(Some(Agent::OpenCode)),
+    );
+
+    // 1.5 分组紧凑默认行判定：仅解析到 rows 或命中 rows_by_agent 时退出默认紧凑模板
+    let default_sidebar = SidebarConfig::default();
+    let grouped_default = hertc::config::sidebar::default_grouped_agent_rows();
+    check(
+        &mut failures,
+        "1.5 默认配置未自定义 rows，使用紧凑单行 [state_icon, tab, agent]",
+        !default_sidebar.agents.rows_customized
+            && default_sidebar.agents.uses_default_rows(Some(Agent::Claude))
+            && default_sidebar.agents.uses_default_rows(None)
+            && grouped_default.len() == 1
+            && grouped_default[0]
+                .iter()
+                .map(|token| token.kind.clone())
+                .collect::<Vec<_>>()
+                == vec![
+                    SidebarTokenKind::StateIcon,
+                    SidebarTokenKind::Tab,
+                    SidebarTokenKind::Agent,
+                ],
+    );
+    write(
+        &path,
+        "[ui.sidebar.agents]\n\
+         rows = [[\"state_icon\", \"machine\", \"workspace\", \"tab\"], [\"agent\"]]\n",
+    );
+    let (config, diagnostics) = config::load(&path).expect("load");
+    check(
+        &mut failures,
+        "1.5 显式写入与默认值相同的 rows 仍视为自定义",
+        diagnostics.is_empty()
+            && config.ui.sidebar.agents.rows_customized
+            && !config.ui.sidebar.agents.uses_default_rows(Some(Agent::Claude)),
+    );
+    write(
+        &path,
+        "[ui.sidebar.agents]\n\
+         rows_by_agent.opencode = [[\"state_icon\", \"agent\", \"$context\"]]\n",
+    );
+    let (config, diagnostics) = config::load(&path).expect("load");
+    check(
+        &mut failures,
+        "1.5 仅配 rows_by_agent 时未命中的 agent 仍走默认紧凑模板",
+        diagnostics.is_empty()
+            && !config.ui.sidebar.agents.rows_customized
+            && !config.ui.sidebar.agents.uses_default_rows(Some(Agent::OpenCode))
+            && config.ui.sidebar.agents.uses_default_rows(Some(Agent::Claude)),
+    );
+    write(&path, "[ui.sidebar.agents]\nrows = \"bad\"\n");
+    let (config, diagnostics) = config::load(&path).expect("load");
+    check(
+        &mut failures,
+        "1.5 非法 rows 产生诊断且保持 rows_customized = false",
+        diagnostics
+            .iter()
+            .any(|diag| diag.key == "ui.sidebar.agents.rows")
+            && !config.ui.sidebar.agents.rows_customized
+            && config.ui.sidebar.agents.uses_default_rows(Some(Agent::Claude)),
     );
 
     // 1.6 row_gap 非法与缺省

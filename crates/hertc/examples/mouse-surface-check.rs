@@ -11,7 +11,7 @@ use hertc::overlay::overlay::Overlay;
 use hertc::render::hits::{Hits, SidebarViewport, Surface};
 use hertc::render::overlay as overlay_render;
 use hertc::render::scrollbar::Metrics;
-use hertc::render::sidebar::{SidebarRegion, divider_column};
+use hertc::render::sidebar::{AgentGroupKey, SidebarRegion, divider_column};
 use hertc::render::theme::Palette;
 use hertc::runtime::View;
 use hertc::workspace::model::{Dir, Rect, Workspace};
@@ -384,10 +384,19 @@ fn main() {
     );
 
     // 7. 鼠标手势的纯函数
+    let group_key = AgentGroupKey {
+        endpoint: None,
+        space: "space-1".to_string(),
+    };
     let sidebar = Hits {
         sidebar: Some(rect(0, 0, 26, 24)),
         sidebar_splitter: Some(rect(0, 12, 25, 1)),
         sidebar_toggle: Some(rect(24, 23, 1, 1)),
+        sidebar_agent_groups: vec![
+            (rect(0, 12, 25, 1), group_key.clone()),
+            (rect(0, 16, 25, 1), group_key.clone()),
+            (rect(0, 23, 25, 1), group_key.clone()),
+        ],
         sidebar_agents_viewport: Some(SidebarViewport {
             body: rect(0, 15, 25, 9),
             metrics: Metrics {
@@ -406,6 +415,15 @@ fn main() {
             && sidebar.surface_at(24, 22) == Surface::SidebarScrollbar(SidebarRegion::Agents)
             && sidebar.surface_at(24, 23) == Surface::SidebarToggle
             && sidebar.sidebar_region_at(0, 12).is_none(),
+    );
+    check(
+        &mut failures,
+        "7.1 agent 分组头优先级低于 toggle/splitter/scrollbar，其余列命中整行",
+        sidebar.surface_at(5, 12) == Surface::SidebarSplitter
+            && sidebar.surface_at(24, 16) == Surface::SidebarScrollbar(SidebarRegion::Agents)
+            && sidebar.surface_at(24, 23) == Surface::SidebarToggle
+            && sidebar.surface_at(0, 16) == Surface::SidebarAgentGroup(group_key.clone())
+            && sidebar.surface_at(23, 16) == Surface::SidebarAgentGroup(group_key.clone()),
     );
 
     let chrome_area = rect(0, 0, 80, 24);
@@ -562,6 +580,14 @@ fn main() {
         "7.4.8 命中表里的 pane 表面按内容区处理",
         right_click(RightClickSurface::from(&pane_surface), false)
             == RightClickAction::OpenMenu(ContextTarget::Pane("pane-1")),
+    );
+    let group_surface = Surface::SidebarAgentGroup(group_key);
+    check(
+        &mut failures,
+        "7.4.9 右键 agent 分组头忽略不弹菜单",
+        RightClickSurface::from(&group_surface) == RightClickSurface::Other
+            && right_click(RightClickSurface::from(&group_surface), false)
+                == RightClickAction::Ignore,
     );
 
     // 8 单列布局的命中优先级：关闭 > 条目 > switch，且这些表面盖住 pane 时不返回 Pane

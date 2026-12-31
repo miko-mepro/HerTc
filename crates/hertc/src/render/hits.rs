@@ -6,6 +6,7 @@ use crate::endpoint::{ActivateEndpoint, ClientEndpointId, MachineTarget};
 use crate::render::border::{self, PaneBorders};
 use crate::render::layout::TabGeometry;
 use crate::render::overlay::OverlayHits;
+use crate::render::sidebar::AgentGroupKey;
 use crate::runtime::PaneFrame;
 use crate::workspace::model::{Dir, Node, Rect, Space};
 use crate::workspace::ops::DropTarget;
@@ -108,7 +109,8 @@ pub struct Hits {
     pub sidebar_endpoint_spaces: Vec<(Rect, ClientEndpointId, String)>,
     pub sidebar_machines: Vec<MachineHit>,
     pub sidebar_worktree_groups: Vec<(Rect, Option<ClientEndpointId>, WorktreeGroup)>,
-    /// 侧栏 agent 区的行组。
+    /// 侧栏 agent 区的分组头与行组。
+    pub sidebar_agent_groups: Vec<(Rect, AgentGroupKey)>,
     pub sidebar_agents: Vec<(Rect, String)>,
     pub sidebar_endpoint_agents: Vec<(Rect, ActivateEndpoint)>,
     pub agent_sort_toggle: Option<Rect>,
@@ -118,6 +120,8 @@ pub struct Hits {
     pub sidebar_splitter: Option<Rect>,
     /// sidebar 展开或收起按钮。
     pub sidebar_toggle: Option<Rect>,
+    /// 当帧底行可见的扩展图标。
+    pub sidebar_icons: Vec<crate::extensions::Icon>,
     /// 两区各自的正文和滚动条。
     pub sidebar_spaces_viewport: Option<SidebarViewport>,
     pub sidebar_agents_viewport: Option<SidebarViewport>,
@@ -200,6 +204,8 @@ pub enum Surface {
         toggle: bool,
         diagnostics: bool,
     },
+    /// 命中侧栏 agent 区的分组头整行。
+    SidebarAgentGroup(AgentGroupKey),
     /// 命中侧栏 agent 区的一行；值是那一行对应的 pane。
     SidebarAgent(String),
     SidebarEndpointAgent(ActivateEndpoint),
@@ -210,6 +216,7 @@ pub enum Surface {
     SidebarSplitter,
     /// 命中 sidebar 展开或收起按钮。
     SidebarToggle,
+    SidebarIcon(crate::extensions::Icon),
     /// 命中 sidebar 某区的滚动条。
     SidebarScrollbar(crate::render::sidebar::SidebarRegion),
     /// 命中侧栏 footer 的 `new` 按钮。
@@ -665,6 +672,9 @@ impl Hits {
         if self.sidebar_toggle.is_some_and(|rect| contains(rect, x, y)) {
             return Surface::SidebarToggle;
         }
+        if let Some(icon) = self.sidebar_icons.iter().find(|icon| contains(icon.rect, x, y)) {
+            return Surface::SidebarIcon(*icon);
+        }
         if self
             .sidebar_splitter
             .is_some_and(|rect| contains(rect, x, y))
@@ -711,6 +721,11 @@ impl Hits {
                         .status_badge
                         .is_some_and(|rect| contains(rect, x, y)),
                 };
+            }
+        }
+        for (rect, group) in &self.sidebar_agent_groups {
+            if contains(*rect, x, y) {
+                return Surface::SidebarAgentGroup(group.clone());
             }
         }
         for (rect, pane) in &self.sidebar_agents {

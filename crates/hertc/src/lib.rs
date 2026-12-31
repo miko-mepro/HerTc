@@ -7,6 +7,7 @@ pub mod command;
 pub mod config;
 pub mod edit_scrollback;
 pub mod endpoint;
+pub mod extensions;
 pub mod git;
 pub mod graphics;
 pub mod host;

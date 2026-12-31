@@ -17,7 +17,7 @@ use crate::agent::board::{AgentBoard, Attention};
 use crate::agent::aggregate::{active_agent_view, aggregate_agent_rows};
 use crate::config::sidebar::{
     SidebarCondition, SidebarConfig, SidebarRow, SidebarRule, SidebarToken, SidebarTokenKind,
-    SidebarTokenStyle,
+    SidebarTokenStyle, default_grouped_agent_rows,
 };
 use crate::endpoint::{ActivateEndpoint, ClientEndpointId, EndpointState, MachineRow, MachineTarget};
 use crate::git::board::GitBoard;
@@ -175,6 +175,13 @@ pub enum SidebarRegion {
     Agents,
 }
 
+/// `agents` 区按 `(endpoint, space)` 一层分组的稳定键。
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct AgentGroupKey {
+    pub endpoint: Option<ClientEndpointId>,
+    pub space: String,
+}
+
 /// 两区的滚动位置，以各自首个可见行组为准。
 #[derive(Debug, Default)]
 pub struct Scroll {
@@ -183,6 +190,10 @@ pub struct Scroll {
     focused_space: Option<(Option<ClientEndpointId>, String)>,
     collapsed_endpoints: BTreeSet<ClientEndpointId>,
     collapsed_worktrees: BTreeSet<(Option<ClientEndpointId>, WorktreeGroup)>,
+    agent_groups_initialized: bool,
+    agent_focus_group: Option<AgentGroupKey>,
+    agent_focus_pane: Option<(Option<ClientEndpointId>, String)>,
+    expanded_agent_groups: BTreeSet<AgentGroupKey>,
 }
 
 impl Scroll {
@@ -209,6 +220,26 @@ impl Scroll {
         if !self.collapsed_worktrees.remove(&key) {
             self.collapsed_worktrees.insert(key);
         }
+    }
+
+    /// 反转指定 `(endpoint, space)` 分组的展开态，不改变已追踪的活动 `space`。
+    pub fn toggle_agent_group(&mut self, key: AgentGroupKey) {
+        if !self.expanded_agent_groups.remove(&key) {
+            self.expanded_agent_groups.insert(key);
+        }
+    }
+
+    /// 查询指定 `(endpoint, space)` 分组当前是否展开。
+    pub fn agent_group_expanded(&self, key: &AgentGroupKey) -> bool {
+        self.expanded_agent_groups.contains(key)
+    }
+
+    /// 退出分组视图时清空运行期初始化标记，切回 `grouped` 时重新收敛到当前活动 `space`。
+    fn reset_agent_groups(&mut self) {
+        self.agent_groups_initialized = false;
+        self.agent_focus_group = None;
+        self.agent_focus_pane = None;
+        self.expanded_agent_groups.clear();
     }
 }
 
@@ -476,7 +507,6 @@ pub fn render(
     let new = sections.new_button();
     let menu = sections.menu_button();
     draw_footer(frame, new, menu, facts.theme, facts.menu_attention);
-    draw_toggle(frame, &sections, facts.theme);
     let mut hits = Hits {
         sidebar: Some(from_ratatui(area)),
         agent_sort_toggle,
@@ -487,26 +517,39 @@ pub fn render(
         sidebar_menu: menu.map(from_ratatui),
         ..Hits::default()
     };
-    let agents_body = sections.agents_body();
-    let agent_groups = build_agent_groups(facts, Some(active_tab), endpoints);
-    if view_label.is_some() && agent_groups.is_empty() && !agents_body.is_empty() {
-        frame.buffer_mut().set_stringn(
-            agents_body.x,
-            agents_body.y,
-            crate::i18n::text(" no matching agents", " 无匹配的 agent"),
-            usize::from(agents_body.width),
-            Style::default().fg(facts.theme.overlay0),
-        );
-    }
-    hits.sidebar_agents_viewport = Some(render_agent_groups(
-        frame,
-        agents_body,
-        facts.config.agents.row_gap,
-        agent_groups,
-        &mut scroll.agents,
-        facts.theme,
-        &mut hits,
-    ));
+    let (agents_body, icons) = crate::extensions::layout(sections.agents_body(), sections.toggle);
+    hits.sidebar_icons = icons;
+    hits.sidebar_agents_viewport = Some(if agent_grouping_active(facts, endpoints) {
+        let groups = build_agent_space_groups(facts, Some(active_tab), endpoints);
+        if view_label.is_some() && groups.is_empty() && !agents_body.is_empty() {
+            draw_no_matching_agents(frame, agents_body, facts.theme);
+        }
+        render_grouped_agent_rows(
+            frame,
+            agents_body,
+            facts,
+            active_tab,
+            groups,
+            scroll,
+            endpoints,
+            &mut hits,
+        )
+    } else {
+        scroll.reset_agent_groups();
+        let agent_groups = build_agent_groups(facts, Some(active_tab), endpoints);
+        if view_label.is_some() && agent_groups.is_empty() && !agents_body.is_empty() {
+            draw_no_matching_agents(frame, agents_body, facts.theme);
+        }
+        render_agent_groups(
+            frame,
+            agents_body,
+            facts.config.agents.row_gap,
+            agent_groups,
+            &mut scroll.agents,
+            facts.theme,
+            &mut hits,
+        )
+    });
     hits.sidebar_spaces_viewport = Some(render_space_rows(
         frame,
         sections.spaces_body(),
@@ -516,6 +559,8 @@ pub fn render(
         false,
         &mut hits,
     ));
+    // 低高度下列表可以占用底行，收起按钮的绘制优先级与命中优先级一致。
+    draw_toggle(frame, &sections, facts.theme);
     hits
 }
 
@@ -975,6 +1020,358 @@ fn draw_group_scrollbar(frame: &mut Frame, viewport: &SidebarViewport, theme: &P
     }
 }
 
+fn draw_no_matching_agents(frame: &mut Frame, area: Rect, theme: &Palette) {
+    frame.buffer_mut().set_stringn(
+        area.x,
+        area.y,
+        crate::i18n::text(" no matching agents", " 无匹配的 agent"),
+        usize::from(area.width),
+        Style::default().fg(theme.overlay0),
+    );
+}
+
+fn agent_grouping_active(
+    facts: &SidebarFacts<'_>,
+    endpoints: Option<(&[EndpointState], &ClientEndpointId)>,
+) -> bool {
+    facts.agent_panel_sort == crate::config::AgentPanelSort::Spaces
+        && active_agent_view(endpoints).is_none_or(|view| view.sort.is_empty())
+}
+
+struct AgentSpaceGroup {
+    key: AgentGroupKey,
+    label: String,
+    attention: Attention,
+    stale: bool,
+    children: Vec<RowGroup>,
+}
+
+enum AgentTreeRow {
+    Header {
+        key: AgentGroupKey,
+        label: String,
+        summary: String,
+        attention: Attention,
+        active: bool,
+        expanded: bool,
+        stale: bool,
+    },
+    Child {
+        group: RowGroup,
+        is_last: bool,
+    },
+}
+
+/// 按注意力优先级从高到低汇总组内各状态数量（例如 `1 working · 2 idle`）。
+fn agent_group_summary(children: &[RowGroup]) -> String {
+    let mut counts = [0usize; 5];
+    for child in children {
+        let slot = match child.attention {
+            Attention::Blocked => 0,
+            Attention::Done => 1,
+            Attention::Working => 2,
+            Attention::Idle => 3,
+            Attention::Unknown => 4,
+        };
+        counts[slot] += 1;
+    }
+    const ORDER: [Attention; 5] = [
+        Attention::Blocked,
+        Attention::Done,
+        Attention::Working,
+        Attention::Idle,
+        Attention::Unknown,
+    ];
+    ORDER
+        .into_iter()
+        .zip(counts)
+        .filter(|&(_, count)| count > 0)
+        .map(|(attention, count)| format!("{count} {}", attention_label(attention)))
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_grouped_agent_rows(
+    frame: &mut Frame,
+    area: Rect,
+    facts: &SidebarFacts<'_>,
+    active_tab: usize,
+    groups: Vec<AgentSpaceGroup>,
+    scroll: &mut Scroll,
+    endpoints: Option<(&[EndpointState], &ClientEndpointId)>,
+    hits: &mut Hits,
+) -> SidebarViewport {
+    let active_endpoint = endpoints.map(|(_, active)| active.clone());
+    let current_group = facts
+        .workspace
+        .spaces
+        .get(facts.active_space)
+        .map(|space| AgentGroupKey {
+            endpoint: active_endpoint.clone(),
+            space: space.id.clone(),
+        });
+    let current_pane = facts
+        .workspace
+        .spaces
+        .get(facts.active_space)
+        .and_then(|space| space.tabs.get(active_tab))
+        .map(|tab| (active_endpoint, tab.focus.clone()));
+
+    let mut need_reveal = false;
+    if !area.is_empty() {
+        if !scroll.agent_groups_initialized || scroll.agent_focus_group != current_group {
+            scroll.agent_groups_initialized = true;
+            scroll.agent_focus_group = current_group.clone();
+            scroll.expanded_agent_groups.clear();
+            if let Some(key) = current_group.clone() {
+                scroll.expanded_agent_groups.insert(key);
+            }
+            need_reveal = true;
+        }
+        if scroll.agent_focus_pane != current_pane {
+            scroll.agent_focus_pane = current_pane;
+            need_reveal = true;
+        }
+    }
+
+    let mut items = Vec::new();
+    for group in groups {
+        let active = current_group.as_ref() == Some(&group.key);
+        let expanded = scroll.expanded_agent_groups.contains(&group.key);
+        let count = group.children.len();
+        let summary = agent_group_summary(&group.children);
+        items.push(AgentTreeRow::Header {
+            key: group.key,
+            label: group.label,
+            summary,
+            attention: group.attention,
+            active,
+            expanded,
+            stale: group.stale,
+        });
+        if expanded {
+            for (index, child) in group.children.into_iter().enumerate() {
+                items.push(AgentTreeRow::Child {
+                    group: child,
+                    is_last: index + 1 == count,
+                });
+            }
+        }
+    }
+
+    let row_gap = facts.config.agents.row_gap;
+    let heights: Vec<_> = items
+        .iter()
+        .enumerate()
+        .map(|(index, item)| {
+            let height = match item {
+                AgentTreeRow::Header { .. } => 2u16.min(area.height),
+                AgentTreeRow::Child { group, .. } => {
+                    group.rows.len().min(usize::from(area.height)) as u16
+                }
+            };
+            let next_is_header = matches!(items.get(index + 1), Some(AgentTreeRow::Header { .. }));
+            (height, u16::from(next_is_header) * row_gap)
+        })
+        .collect();
+
+    let reveal_pair = if need_reveal {
+        if let Some(child_index) = items
+            .iter()
+            .position(|item| matches!(item, AgentTreeRow::Child { group, .. } if group.focused))
+        {
+            let header_index = items[..child_index]
+                .iter()
+                .rposition(|item| matches!(item, AgentTreeRow::Header { .. }));
+            Some((header_index, child_index))
+        } else {
+            items
+                .iter()
+                .position(|item| matches!(item, AgentTreeRow::Header { active: true, .. }))
+                .map(|header_index| (None, header_index))
+        }
+    } else {
+        None
+    };
+    if let Some((Some(header_index), _)) = reveal_pair
+        && scroll.agents > header_index
+    {
+        scroll.agents = header_index;
+    }
+    let reveal = reveal_pair.map(|(_, target)| target);
+    let (visible, viewport) = group_window(area, &heights, &mut scroll.agents, reveal);
+
+    for (rect, index) in visible {
+        match &items[index] {
+            AgentTreeRow::Header {
+                key,
+                label,
+                summary,
+                attention,
+                active,
+                expanded,
+                stale,
+            } => {
+                draw_agent_group_header(
+                    frame,
+                    rect,
+                    facts,
+                    label,
+                    summary,
+                    *attention,
+                    *active,
+                    *expanded,
+                    *stale,
+                );
+                hits.sidebar_agent_groups
+                    .push((from_ratatui(rect), key.clone()));
+            }
+            AgentTreeRow::Child { group, is_last } => {
+                draw_agent_group_child(frame, rect, facts, group, *is_last);
+                agent_hit(hits, rect, group);
+            }
+        }
+    }
+    draw_group_scrollbar(frame, &viewport, facts.theme);
+    viewport
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_agent_group_header(
+    frame: &mut Frame,
+    rect: Rect,
+    facts: &SidebarFacts<'_>,
+    label: &str,
+    summary: &str,
+    attention: Attention,
+    active: bool,
+    expanded: bool,
+    stale: bool,
+) {
+    if rect.is_empty() {
+        return;
+    }
+    let theme = facts.theme;
+    let width = usize::from(rect.width);
+    let left_max = width.saturating_sub(1);
+    let text_max = if left_max > 3 { left_max - 1 } else { left_max };
+    let icon = status_icon(attention, facts.status_indicators);
+    let icon_width = display_width(icon);
+    let stale_style = Style::default()
+        .fg(theme.overlay0)
+        .add_modifier(Modifier::DIM);
+    let icon_style = if stale {
+        stale_style
+    } else {
+        Style::default().fg(attention_color(theme, attention).unwrap_or(theme.overlay0))
+    };
+    let label_style = if stale {
+        stale_style
+    } else {
+        Style::default()
+            .fg(if active { theme.text } else { theme.subtext0 })
+            .add_modifier(Modifier::BOLD)
+    };
+    let summary_style = if stale {
+        stale_style
+    } else {
+        Style::default().fg(theme.overlay0)
+    };
+
+    let mut title_spans = Vec::new();
+    if text_max >= 1 + icon_width {
+        title_spans.push(Span::raw(" "));
+        title_spans.push(Span::styled(icon.to_string(), icon_style));
+        let rem = text_max - 1 - icon_width;
+        if !label.is_empty() && rem >= 2 {
+            let truncated = crate::render::mobile::truncate_end(label, rem - 1);
+            title_spans.push(Span::raw(" "));
+            title_spans.push(Span::styled(truncated, label_style));
+        }
+    } else if left_max >= icon_width {
+        title_spans.push(Span::styled(icon.to_string(), icon_style));
+    }
+
+    let summary_line = if !summary.is_empty() && width > 3 {
+        let truncated = crate::render::mobile::truncate_end(summary, width - 3);
+        Line::from(vec![
+            Span::raw("   "),
+            Span::styled(truncated, summary_style),
+        ])
+    } else {
+        Line::default()
+    };
+
+    frame.render_widget(
+        Paragraph::new(vec![Line::from(title_spans), summary_line]),
+        rect,
+    );
+    let marker_style = if stale {
+        stale_style
+    } else {
+        Style::default().fg(theme.accent)
+    };
+    frame.buffer_mut().set_stringn(
+        rect.right() - 1,
+        rect.y,
+        if expanded { "▾" } else { "▸" },
+        1,
+        marker_style,
+    );
+    if stale {
+        frame.buffer_mut().set_style(rect, stale_style);
+    }
+    if active && !expanded {
+        frame
+            .buffer_mut()
+            .set_style(rect, Style::default().bg(theme.active_row_bg));
+    }
+}
+
+fn draw_agent_group_child(
+    frame: &mut Frame,
+    rect: Rect,
+    facts: &SidebarFacts<'_>,
+    child: &RowGroup,
+    is_last: bool,
+) {
+    let theme = facts.theme;
+    let lines: Vec<Line<'static>> = child
+        .rows
+        .iter()
+        .enumerate()
+        .map(|(row, tokens)| {
+            let prefix = match (is_last, row) {
+                (true, 0) => "   └─ ",
+                (false, 0) => "   ├─ ",
+                (false, _) => "   │    ",
+                (true, _) => "        ",
+            };
+            let pad = display_width(prefix);
+            let mut line = compose_line(tokens, Some(usize::from(rect.width)), theme, pad);
+            if !line.spans.is_empty() {
+                line.spans[0] = Span::styled(prefix, Style::default().fg(theme.overlay0));
+            }
+            if child.stale {
+                for span in &mut line.spans {
+                    span.style = span
+                        .style
+                        .fg(theme.overlay0)
+                        .add_modifier(Modifier::DIM);
+                }
+            }
+            line
+        })
+        .collect();
+    frame.render_widget(Paragraph::new(lines), rect);
+    if child.focused {
+        frame
+            .buffer_mut()
+            .set_style(rect, Style::default().bg(theme.active_row_bg));
+    }
+}
+
 fn render_agent_groups(
     frame: &mut Frame,
     area: Rect,
@@ -1235,6 +1632,109 @@ fn build_space_group(
         attention, rows, focused, key: space.id.clone(),
         agent_target: None, stale: false,
     }
+}
+
+fn build_agent_space_groups(
+    facts: &SidebarFacts<'_>,
+    active_tab: Option<usize>,
+    endpoints: Option<(&[EndpointState], &ClientEndpointId)>,
+) -> Vec<AgentSpaceGroup> {
+    let federated = endpoints.is_some_and(|(entries, _)| entries.len() > 1);
+    let focused_space = facts.workspace.spaces.get(facts.active_space);
+    let focused_tab = active_tab.and_then(|index| focused_space?.tabs.get(index));
+    let focus = focused_space
+        .zip(focused_tab)
+        .map(|(space, tab)| (space.id.as_str(), tab.id.as_str()));
+    let compact_rows = default_grouped_agent_rows();
+
+    let mut groups: Vec<AgentSpaceGroup> = Vec::new();
+    let mut index_by_key: BTreeMap<AgentGroupKey, usize> = BTreeMap::new();
+    for row in aggregate_agent_rows(
+        facts.workspace,
+        facts.board,
+        facts.agent_panel_sort,
+        endpoints,
+        focus,
+    ) {
+        let git = row.endpoint.map_or(facts.git, |entry| &entry.git);
+        let record = if row.current {
+            facts.records.get(row.terminal)
+        } else {
+            row.record
+        };
+        let endpoint_label = row
+            .endpoint
+            .filter(|_| federated)
+            .map(|entry| entry.label.as_str());
+        let context = PaneContext {
+            space_label: &row.space.label,
+            tab_label: row.tab_label(),
+            pane_label: row.tab.tree.pane_label(row.pane).unwrap_or(row.pane),
+            agent: row.agent.agent,
+            attention: row.agent.attention(),
+            address: row.terminal,
+            record,
+            git: facts.git_enabled.then(|| git.facts(row.pane)).flatten(),
+            status_indicators: facts.status_indicators,
+            endpoint_label,
+        };
+        let focused = row.current
+            && focused_tab
+                .is_some_and(|tab| std::ptr::eq(tab, row.tab) && tab.focus == row.pane);
+        let template = if facts.config.agents.uses_default_rows(context.agent) {
+            compact_rows.as_slice()
+        } else {
+            facts.config.agents.rows_for_agent(context.agent)
+        };
+        let rows: Vec<_> = template
+            .iter()
+            .filter_map(|tokens| {
+                resolve_row(tokens, facts.theme, SidebarRegion::Agents, focused, |kind| {
+                    pane_kind(kind, &context)
+                })
+            })
+            .filter(|tokens| !tokens.is_empty())
+            .collect();
+        if rows.is_empty() {
+            continue;
+        }
+        let stale = row.stale();
+        let child = RowGroup {
+            attention: context.attention,
+            rows,
+            focused,
+            key: row.pane.to_owned(),
+            agent_target: if row.current { None } else { row.target() },
+            stale,
+        };
+        let key = AgentGroupKey {
+            endpoint: row.endpoint.map(|entry| entry.id.clone()),
+            space: row.space.id.clone(),
+        };
+        if let Some(&group_index) = index_by_key.get(&key) {
+            let group = &mut groups[group_index];
+            group.attention = group.attention.max(context.attention);
+            group.stale = group.stale || stale;
+            group.children.push(child);
+        } else {
+            let label = match endpoint_label {
+                Some(ep) if !ep.is_empty() && !row.space.label.is_empty() => {
+                    format!("{ep} · {}", row.space.label)
+                }
+                Some(ep) if !ep.is_empty() => ep.to_owned(),
+                _ => row.space.label.clone(),
+            };
+            index_by_key.insert(key.clone(), groups.len());
+            groups.push(AgentSpaceGroup {
+                key,
+                label,
+                attention: context.attention,
+                stale,
+                children: vec![child],
+            });
+        }
+    }
+    groups
 }
 
 fn build_agent_groups(

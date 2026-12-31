@@ -63,6 +63,47 @@ pub struct EndpointState {
 }
 
 impl EndpointState {
+    /// 构造无活动连接的离线快照项，用于渲染与离线分组校验。
+    pub fn disconnected(
+        id: ClientEndpointId,
+        label: impl Into<String>,
+        workspace: Option<Workspace>,
+        agents: AgentBoard,
+    ) -> Self {
+        let snapshot = workspace.map(|workspace| EndpointSnapshot {
+            seq: 0,
+            terminals: Vec::new(),
+            state_doc: DocGetResult {
+                value: serde_json::Value::Null,
+                version: 0,
+            },
+            app_doc: DocGetResult {
+                value: serde_json::Value::Null,
+                version: 0,
+            },
+            workspace: Some(workspace),
+        });
+        Self {
+            id,
+            label: label.into(),
+            snapshot,
+            error: Some("disconnected".to_string()),
+            connecting: false,
+            machines: Vec::new(),
+            machine_error: None,
+            git: GitBoard::new(),
+            agents,
+            popup: PopupSnapshot::default(),
+            popup_error: None,
+            agent_view: None,
+            connection: None,
+            generation: 0,
+            machines_generation: None,
+            retry: None,
+            refresh_machines: Arc::new(Notify::new()),
+        }
+    }
+
     pub fn observe_popup(&mut self, snapshot: PopupSnapshot) {
         if snapshot.version >= self.popup.version {
             self.popup = snapshot;
