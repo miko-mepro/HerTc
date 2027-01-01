@@ -11,7 +11,7 @@ use crate::integration::registry::{BoxFuture, HookEvent, TargetOps};
 use crate::integration::targets::{self, Environment, ParseError, StatusInput, TargetPaths};
 use crate::integration::{Status, Target};
 
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 pub const RELATIVE_PATH: &str = "plugins/herdr-agent-state.js";
 /// `opencode` 在 tui 与 cli 配置里登记的插件条目。
 pub const PLUGIN_SPEC: &str = "./plugins/herdr-agent-state.js";

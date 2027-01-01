@@ -1866,7 +1866,7 @@ async fn ensure_chmod(
     asset_path: &std::path::Path,
 ) -> Result<(), String> {
     let output = terminals
-        .exec(
+        .exec_sh(
             "command -v chmod",
             None,
             env,
@@ -1920,7 +1920,7 @@ async fn integration_environment(
         return Err(InstallError::ExecUnavailable { reason }.to_string());
     }
     let output = terminals
-        .exec(
+        .exec_sh(
             targets::ENV_SCRIPT,
             None,
             env,
@@ -1950,7 +1950,7 @@ async fn integration_availability(
         return Err(InstallError::ExecUnavailable { reason }.to_string());
     }
     let output = terminals
-        .exec(
+        .exec_sh(
             targets::AVAILABILITY_SCRIPT,
             None,
             env,

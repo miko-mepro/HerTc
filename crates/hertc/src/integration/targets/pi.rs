@@ -9,7 +9,7 @@ use crate::integration::registry::{BoxFuture, HookEvent, TargetOps};
 use crate::integration::targets::{self, Environment, ParseError, StatusInput, TargetPaths};
 use crate::integration::{Status, Target};
 
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 pub const RELATIVE_PATH: &str = "extensions/herdr-agent-state.ts";
 const ASSET: &str = include_str!("../assets/pi/herdr-agent-state.ts");
 

@@ -51,12 +51,14 @@ const OUTGOING_QUEUE: usize = 64;
 /// shares the wire, and the last drop shuts everything down.
 pub struct Client {
     shared: Arc<Shared>,
+    local: bool,
 }
 
 impl Clone for Client {
     fn clone(&self) -> Client {
         Client {
             shared: Arc::clone(&self.shared),
+            local: self.local,
         }
     }
 }
@@ -133,6 +135,11 @@ impl Drop for Shared {
 }
 
 impl Client {
+    /// Whether this connection was opened for a local endpoint.
+    pub fn is_local(&self) -> bool {
+        self.local
+    }
+
     /// Opens `endpoint` and negotiates the framed RPC wire. `ssh_program`
     /// overrides the `ssh` name for tests; production passes `None`.
     pub async fn connect(
@@ -153,7 +160,8 @@ impl Client {
             .map_err(|_| Error::Timeout("connect"))?
             .map_err(Error::Transport)?;
         let (reader, writer, guard) = conn.counted(stats).split();
-        let client = Client::negotiated(reader, writer, Some(guard)).await?;
+        let mut client = Client::negotiated(reader, writer, Some(guard)).await?;
+        client.local = matches!(endpoint, Endpoint::Local(_));
         stats.connected();
         Ok(client)
     }
@@ -271,7 +279,7 @@ impl Client {
         ));
         let writer_task = tokio::spawn(pump::write_loop(writer, rx, closer(&shared)));
         *lock(&shared.tasks) = vec![reader_task, writer_task];
-        Client { shared }
+        Client { shared, local: false }
     }
 
     /// The validated handshake: generation, identity, methods, features.

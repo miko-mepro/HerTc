@@ -12,8 +12,6 @@ jobs:
         include:
           - {runner: ubuntu-24.04, target: x86_64-unknown-linux-musl, asset: linux-x86_64}
           - {runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, asset: linux-aarch64}
-          - {runner: macos-15-intel, target: x86_64-apple-darwin, asset: macos-x86_64}
-          - {runner: macos-15, target: aarch64-apple-darwin, asset: macos-aarch64}
           - {runner: windows-2022, target: x86_64-pc-windows-msvc, asset: windows-x86_64.exe}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
@@ -25,14 +23,14 @@ jobs:
       - uses: actions/checkout@v6
         with:
           submodules: recursive
-      - if: runner.os != 'Windows'
+      - if: runner.os == 'Linux'
         run: |
           ./scripts/toolchain.sh rustup target add "$TARGET"
           export RUSTFLAGS="--remap-path-prefix=$HOME=/home/user --remap-path-prefix=$GITHUB_WORKSPACE=/repo/hertc"
           ./scripts/toolchain.sh cargo build --release --locked --target "$TARGET" -p hertc
           cp "target/$TARGET/release/hertc" "$ASSET"
           file "$ASSET"
-          if [[ $TARGET == *linux* ]]; then file "$ASSET" | grep -Eq 'statically linked|static-pie linked'; fi
+          file "$ASSET" | grep -Eq 'statically linked|static-pie linked'
       - if: runner.os == 'Windows'
         uses: mlugg/setup-zig@v2
         with:
@@ -55,6 +53,42 @@ jobs:
           if [ "$revision" = 1 ]; then version="$version (fix)"
           elif [ "$revision" -gt 1 ]; then version="$version (fix $revision)"; fi
           "./$ASSET" --version | grep -Fx "hertc $version"
+      - name: Prepare local install manifest
+        shell: bash
+        run: |
+          mkdir smoke
+          cp distribution/latest.json smoke/latest.json
+          platform=${ASSET#hertc-}
+          python scripts/release-manifest.py update --keep-announcement --manifest smoke/latest.json \
+            --asset "${platform%.exe}=$ASSET" --assets-base "$(python -c 'from pathlib import Path; print(Path.cwd().as_uri())')"
+      - if: runner.os == 'Linux'
+        name: Verify Linux installation
+        run: |
+          export HOME="$RUNNER_TEMP/hertc-home"
+          mkdir -p "$HOME"
+          export HERDC_RELEASES_URL="file://$PWD/smoke"
+          sh distribution/install.sh
+          "$HOME/.local/bin/hc" --version
+          cmp "$ASSET" "$HOME/.local/bin/hertc"
+          "$HOME/.local/bin/hertc" --version
+      - if: runner.os == 'Windows'
+        name: Verify Windows installation and upgrade
+        shell: pwsh
+        run: |
+          $env:HERDC_RELEASES_URL = ([uri](Resolve-Path smoke).Path).AbsoluteUri
+          $env:HERDC_INSTALL_DIR = Join-Path $env:RUNNER_TEMP 'hertc 验收'
+          $env:HC_INSTALL_DIR = Join-Path $env:RUNNER_TEMP 'hc'
+          $env:XDG_STATE_HOME = Join-Path $env:RUNNER_TEMP 'state'
+          1..2 | ForEach-Object { & ./distribution/install.ps1 }
+          $installed = (Get-Command hertc.exe).Source
+          if ($installed -ne (Join-Path $env:HERDC_INSTALL_DIR 'hertc.exe')) { throw 'Unexpected install path' }
+          if ((Get-FileHash $installed).Hash -ne (Get-FileHash $env:ASSET).Hash) { throw 'Unexpected installed binary' }
+          $paths = [Environment]::GetEnvironmentVariable('Path', 'User').Split(';')
+          foreach ($dir in @($env:HERDC_INSTALL_DIR, $env:HC_INSTALL_DIR)) {
+            if (@($paths | Where-Object { $_ -eq $dir }).Count -ne 1) { throw "Unexpected Path entry: $dir" }
+          }
+          hc.exe --version
+          hertc.exe --version
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ env.ASSET }}

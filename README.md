@@ -25,11 +25,13 @@
 
 ## 安装
 
+从 v1.1.1 起仅维护 Linux 和 Windows x64，macOS 停止更新，旧版本仍可在发行历史中查找。
+
 选一条适合你系统的命令。安装器会自动识别架构，在替换程序前校验 SHA-256。已安装的用户可以直接查看[更新 hertc](#更新-hertc)。
 
-### Linux 和 macOS
+### Linux
 
-支持 Linux x86_64、Linux ARM64、Intel Mac 和 Apple 芯片 Mac。默认安装到 `~/.local/bin`。
+支持 Linux x86_64 和 ARM64。默认安装到 `~/.local/bin`。
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/miko-mepro/HerTc/HEAD/distribution/install.sh | sh
@@ -43,7 +45,25 @@ curl -fsSL https://raw.githubusercontent.com/miko-mepro/HerTc/HEAD/distribution/
 irm https://raw.githubusercontent.com/miko-mepro/HerTc/HEAD/distribution/install.ps1 | iex
 ```
 
-默认安装到 `%LOCALAPPDATA%\Programs\hertc`。要在新窗口里使用，请将该目录加入用户的 `Path`。部分命令需要 `sh.exe`，可通过 [Git for Windows](https://gitforwindows.org/) 安装。
+默认安装到 `%LOCALAPPDATA%\Programs\hertc`。安装脚本会把 hertc 和 hc 所在目录加入当前 PowerShell 和用户 `Path`。如果已打开的 Windows Terminal 没有读到更新，请完全退出后重新打开。Git worktree 和 agent 集成需要 [Git for Windows](https://gitforwindows.org/) 提供的 `sh.exe`。hertc 会从 Git 的 `cmd` 目录定位 `bin\sh.exe`，也会查找默认安装目录和 `Path`。使用 Bash hook 的集成还需要对应的 agent 能执行 Bash 命令并访问 `/dev/tty`。
+
+<details>
+<summary>在 Windows x64 从源码构建</summary>
+
+安装 Git for Windows、Visual Studio 2022 的 C++ 桌面开发工具和 Windows SDK、Rustup 及 Zig 0.16.0。使用仓库 `rust-toolchain.toml` 指定的 Rust，在仓库根目录的 PowerShell 中运行以下命令。
+
+```powershell
+git submodule update --init --recursive
+rustup target add x86_64-pc-windows-msvc
+$env:ZIG = (Get-Command zig.exe).Source
+$env:RUSTFLAGS = '-C target-feature=+crt-static'
+cargo build --release --locked --target x86_64-pc-windows-msvc -p hertc --bin hertc
+.\target\x86_64-pc-windows-msvc\release\hertc.exe --version
+```
+
+构建脚本为主线程预留 16 MiB 栈空间。运行前请确认 `hc.exe` 在 Path 中。Git 和集成脚本使用 Git for Windows 的 shell，普通 terminal 仍可使用 PowerShell。
+
+</details>
 
 ### 检查安装
 
@@ -52,12 +72,12 @@ hertc --version
 hc --version
 ```
 
-两条命令都应显示版本号。hertc 需要 `hc` 0.1.23 或更高版本。缺少 `hc` 时，安装脚本会调用 herdr-core 官方安装器。已有版本过低时，先运行 `hc update`，再重试安装。
+两条命令都应显示版本号。hertc 需要 `hc` 0.1.23 或更高版本。缺少 `hc` 时，安装脚本会调用 herdr-core 官方安装器。Windows 安装脚本检测到已有 `hc` 时会自动执行 `hc update`，更新失败会停止安装。Linux 上已有版本过低时，先运行 `hc update`，再重试安装。
 
 <details>
 <summary><strong>指定安装目录、固定版本或手动校验</strong></summary>
 
-两个安装脚本都支持 `HERDC_INSTALL_DIR` 和 `HERDC_VERSION`。例如，在 Linux 或 macOS 上将 0.1.9 安装到 `~/bin`，可以运行以下命令。
+两个安装脚本都支持 `HERDC_INSTALL_DIR` 和 `HERDC_VERSION`。例如，在 Linux 上将 0.1.9 安装到 `~/bin`，可以运行以下命令。
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/miko-mepro/HerTc/HEAD/distribution/install.sh \
@@ -90,7 +110,7 @@ curl -fsSL https://raw.githubusercontent.com/miko-mepro/HerTc/HEAD/distribution/
 
 进入项目目录，用 hertc 连接一个名为 `demo` 的 session。本地 core 没有运行时，hertc 会先启动它。
 
-**Linux 和 macOS**
+**Linux**
 
 ```sh
 hertc --session demo
@@ -206,6 +226,8 @@ Folder 的点击区域为左下角 2×2 区域，图标仍只占一格，画在�
 
 按 `Ctrl+B` → `s` 打开设置，用 `Tab` 切到 **integrations**。选择需要的助手，按界面提示安装集成，再重新启动对应的助手。
 
+在 Windows 上，如果前台进程显示为 PowerShell，hertc 还会根据当前 terminal 上报的 `app` 识别 agent。已安装旧版 Pi 或 OpenCode 集成的用户，请在设置中更新集成并重启对应的 agent。OpenCode 优先使用 `OPENCODE_CONFIG_DIR`，其次是 `XDG_CONFIG_HOME` 下的 `opencode` 目录，默认使用 `~/.config/opencode`。
+
 内置集成标识包括 `claude`、`codex`、`copilot`、`cursor`、`opencode`、`pi`、`omp`、`devin`、`droid`、`kimi`、`kilo`、`hermes`、`qodercli`、`qwen`、`mastracode`、`antigravity-cli` 和 `grok`。
 
 </details>
@@ -310,7 +332,7 @@ update_check = false
 
 ### 安装成功后找不到 hertc 或 hc
 
-在 Linux 或 macOS 的当前窗口运行以下命令。如果有效，将它加入 shell 启动配置，让新窗口也能找到程序。
+在 Linux 的当前窗口运行以下命令。如果有效，将它加入 shell 启动配置，让新窗口也能找到程序。
 
 ```sh
 export PATH="$HOME/.local/bin:$PATH"

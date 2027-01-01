@@ -35,6 +35,8 @@ pub struct ExecResult {
 pub enum ExecError {
     /// 调用本身失败：连接断开、超时、core 不提供该方法。
     Call(CallError),
+    /// 本机未安装所需的 shell。
+    MissingShell,
     /// 回复里的输出不是 base64。
     Base64(&'static str),
 }
@@ -42,6 +44,7 @@ pub enum ExecError {
 impl std::fmt::Display for ExecError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            ExecError::MissingShell => f.write_str("找不到 sh.exe，请安装 Git for Windows"),
             ExecError::Call(error) => write!(f, "{error}"),
             ExecError::Base64(field) => write!(f, "machine.exec 的 {field} 不是 base64"),
         }
@@ -52,7 +55,7 @@ impl std::error::Error for ExecError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             ExecError::Call(error) => Some(error),
-            ExecError::Base64(_) => None,
+            ExecError::MissingShell | ExecError::Base64(_) => None,
         }
     }
 }
@@ -162,6 +165,28 @@ impl<'a> Terminals<'a> {
         self.client.explain_unavailable("machine.exec")
     }
 
+    /// 内置脚本使用 POSIX shell。Windows 的 machine.exec line 默认由 cmd.exe 执行。
+    pub async fn exec_sh(
+        &self,
+        line: &str,
+        cwd: Option<&str>,
+        env: BTreeMap<String, String>,
+        on: Option<&str>,
+        timeout: Duration,
+    ) -> Result<ExecResult, ExecError> {
+        #[cfg(windows)]
+        if self.client.is_local() && on.is_none() {
+            let shell = git_shell().ok_or(ExecError::MissingShell)?;
+            return self.run_exec(serde_json::json!({
+                "argv": [shell, "-c", line],
+                "cwd": cwd,
+                "env": env,
+                "timeout": timeout.as_secs_f64(),
+            })).await;
+        }
+        self.exec(line, cwd, env, on, timeout).await
+    }
+
     /// 一次 `machine.exec`：`line` 由目标机器的 shell 执行，`on` 指定另一台机器。
     pub async fn exec(
         &self,
@@ -171,18 +196,19 @@ impl<'a> Terminals<'a> {
         on: Option<&str>,
         timeout: Duration,
     ) -> Result<ExecResult, ExecError> {
+        self.run_exec(serde_json::json!({
+            "line": line,
+            "cwd": cwd,
+            "env": env,
+            "on": on,
+            "timeout": timeout.as_secs_f64(),
+        })).await
+    }
+
+    async fn run_exec(&self, params: serde_json::Value) -> Result<ExecResult, ExecError> {
         let value = self
             .client
-            .call(
-                "machine.exec",
-                Some(serde_json::json!({
-                    "line": line,
-                    "cwd": cwd,
-                    "env": env,
-                    "on": on,
-                    "timeout": timeout.as_secs_f64(),
-                })),
-            )
+            .call("machine.exec", Some(params))
             .await
             .map_err(ExecError::Call)?;
         let number = |key: &str| value.get(key).and_then(serde_json::Value::as_i64);
@@ -197,6 +223,37 @@ impl<'a> Terminals<'a> {
             ms: number("ms").unwrap_or(0).max(0) as u64,
         })
     }
+}
+
+// Git for Windows 通常仅把 Git\cmd 加入 Path。bin\sh.exe 会为子进程设置工具路径。
+#[cfg(windows)]
+fn git_shell() -> Option<std::path::PathBuf> {
+    use std::path::PathBuf;
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let dirs = || std::env::split_paths(&path).filter(|dir| dir.is_absolute());
+    for dir in dirs() {
+        if dir.file_name().is_some_and(|name| name.eq_ignore_ascii_case(std::ffi::OsStr::new("cmd")))
+            && dir.join("git.exe").is_file()
+            && let Some(root) = dir.parent()
+        {
+            let shell = root.join(r"bin\sh.exe");
+            if shell.is_file() {
+                return Some(shell);
+            }
+        }
+    }
+    for (name, suffix) in [
+        ("ProgramFiles", r"Git\bin\sh.exe"),
+        ("LOCALAPPDATA", r"Programs\Git\bin\sh.exe"),
+    ] {
+        if let Some(root) = std::env::var_os(name) {
+            let shell = PathBuf::from(root).join(suffix);
+            if shell.is_absolute() && shell.is_file() {
+                return Some(shell);
+            }
+        }
+    }
+    dirs().map(|dir| dir.join("sh.exe")).find(|path| path.is_file())
 }
 
 fn decode_output(value: &serde_json::Value, field: &'static str) -> Result<Vec<u8>, ExecError> {

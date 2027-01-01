@@ -185,7 +185,7 @@ pub async fn execute(
     }
 
     let result = terminals
-        .exec(
+        .exec_sh(
             &git::remove_line(&removal.repo_root, &checkout.checkout_path, force),
             Some(&removal.repo_root),
             probe::probe_env(),

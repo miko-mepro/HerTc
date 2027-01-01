@@ -1128,7 +1128,7 @@ pub(crate) async fn ensure_directory(
 ) -> Result<(), InstallError> {
     let line = format!("test -d {}", shell_quote(&path.to_string_lossy()));
     let result = terminals
-        .exec(&line, None, BTreeMap::new(), on, EXEC_TIMEOUT)
+        .exec_sh(&line, None, BTreeMap::new(), on, EXEC_TIMEOUT)
         .await
         .map_err(|error| InstallError::Exec {
             path: path.display().to_string(),
@@ -1150,7 +1150,7 @@ pub(crate) async fn chmod_executable(
 ) -> Result<(), InstallError> {
     let line = format!("chmod +x -- {}", shell_quote(&path.to_string_lossy()));
     let result = terminals
-        .exec(&line, None, BTreeMap::new(), on, EXEC_TIMEOUT)
+        .exec_sh(&line, None, BTreeMap::new(), on, EXEC_TIMEOUT)
         .await
         .map_err(|error| InstallError::Exec {
             path: path.display().to_string(),
@@ -1173,7 +1173,7 @@ pub(crate) async fn remove_file(
 ) -> Result<(), InstallError> {
     let line = format!("rm -f -- {}", shell_quote(&path.to_string_lossy()));
     let result = terminals
-        .exec(&line, None, BTreeMap::new(), on, EXEC_TIMEOUT)
+        .exec_sh(&line, None, BTreeMap::new(), on, EXEC_TIMEOUT)
         .await
         .map_err(|error| InstallError::Exec {
             path: path.display().to_string(),
@@ -1196,7 +1196,7 @@ pub(crate) async fn remove_dir(
 ) -> Result<(), InstallError> {
     let line = format!("rm -rf -- {}", shell_quote(&path.to_string_lossy()));
     let result = terminals
-        .exec(&line, None, BTreeMap::new(), on, EXEC_TIMEOUT)
+        .exec_sh(&line, None, BTreeMap::new(), on, EXEC_TIMEOUT)
         .await
         .map_err(|error| InstallError::Exec {
             path: path.display().to_string(),

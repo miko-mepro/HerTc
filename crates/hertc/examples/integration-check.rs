@@ -352,9 +352,9 @@ fn main() {
         let content = assets::content(target);
         check(
             &mut failures,
-            &format!("3.2 {} 写 context 标签且版本为 2", target.label()),
-            content.contains("HERDR_INTEGRATION_VERSION=2\n")
-                && assets::version(target) == 2
+            &format!("3.2 {} 写 context 标签且版本为 3", target.label()),
+            content.contains("HERDR_INTEGRATION_VERSION=3\n")
+                && assets::version(target) == 3
                 && content.contains("const CONTEXT_LABEL = \"context\";")
                 && content.contains("spawnSync(\"hc\", [\"label\", terminal, `${CONTEXT_LABEL}=${value}`]")
                 && content.contains("writeContext(\"\")"),
@@ -428,7 +428,7 @@ fn main() {
         check(
             &mut failures,
             &format!("2.3 {} 状态序列使用 7501", target.label()),
-            content.contains("`\\x1b]7501;state=${state}\\x1b\\\\`"),
+            content.contains("`\\x1b]7501;state=${state}:app=${AGENT}\\x1b\\\\`"),
         );
     }
     for target in [Target::Claude, Target::Codex] {

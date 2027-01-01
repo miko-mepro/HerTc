@@ -32,6 +32,8 @@ use crate::integration::{Status, Target};
 
 /// 一次 `machine.exec` 求值路径与环境变量；输出 NUL 分隔的 `KEY=value`。
 pub const ENV_SCRIPT: &str = concat!(
+    // file.read/file.write 需要 Windows 路径，不能使用 MSYS 的 /c/...。
+    r#"case "$OSTYPE" in msys*) HOME=$(cygpath -am "$HOME") || exit 1 ;; esac; "#,
     "printf 'HOME=%s\\0' \"${HOME-}\";",
     "printf 'CLAUDE_CONFIG_DIR=%s\\0' \"${CLAUDE_CONFIG_DIR-}\";",
     "printf 'CODEX_HOME=%s\\0' \"${CODEX_HOME-}\";",
@@ -61,6 +63,7 @@ pub const AVAILABILITY_SCRIPT: &str = concat!(
     "old_ifs=$IFS; IFS=,; ",
     "for cmd in $cmds; do ",
     "if command -v \"$cmd\" >/dev/null 2>&1; then found=1; break; fi; ",
+    r#"case "$OSTYPE" in msys*) if command -v "$cmd.cmd" >/dev/null 2>&1; then found=1; break; fi ;; esac; "#,
     "done; IFS=$old_ifs; ",
     "printf '%s=%s\\0' \"$label\" \"$found\"; ",
     "done",

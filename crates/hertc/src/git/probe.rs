@@ -73,6 +73,12 @@ impl RepoFacts {
     }
 }
 
+/// Git for Windows 返回 C:/...，远端 Unix checkout 仍使用 /...。
+pub fn absolute_path(path: &str) -> bool {
+    path.starts_with('/')
+        || matches!(path.as_bytes(), [drive, b':', b'/' | b'\\', ..] if drive.is_ascii_alphabetic())
+}
+
 /// 按目标机器取一次仓库与 checkout 的事实。
 pub async fn query(
     terminals: &Terminals<'_>,
@@ -80,7 +86,7 @@ pub async fn query(
     machine: Option<&str>,
 ) -> Result<RepoFacts, ProbeError> {
     let exec = terminals
-        .exec(PROBE_LINE, Some(cwd), probe_env(), machine, PROBE_TIMEOUT)
+        .exec_sh(PROBE_LINE, Some(cwd), probe_env(), machine, PROBE_TIMEOUT)
         .await?;
     from_exec(&exec)
 }
@@ -128,6 +134,14 @@ impl ProbeError {
 
 impl From<ExecError> for ProbeError {
     fn from(error: ExecError) -> Self {
+        // 未安装 Git 时沿用 NoGit，避免关闭普通 space 被缺少 sh.exe 阻断。
+        #[cfg(windows)]
+        if matches!(error, ExecError::MissingShell)
+            && !std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+                .any(|dir| dir.is_absolute() && dir.join("git.exe").is_file())
+        {
+            return ProbeError::NoGit;
+        }
         ProbeError::Call(error.to_string())
     }
 }
@@ -176,7 +190,7 @@ pub fn parse(stdout: &str) -> Result<RepoFacts, ProbeError> {
     }
     if ![root, common_dir, git_dir]
         .iter()
-        .all(|path| path.starts_with('/'))
+        .all(|path| absolute_path(path))
     {
         return Err(ProbeError::Reply("缺少绝对路径".to_string()));
     }

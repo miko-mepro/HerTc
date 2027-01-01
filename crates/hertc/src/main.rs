@@ -738,7 +738,7 @@ impl WorktreeUi {
         match kind {
             ExecKind::Directory(configured) => {
                 let directory = exec_output(result).and_then(|path| {
-                    if path.starts_with('/') && !path.contains('\0') {
+                    if probe::absolute_path(&path) && !path.contains('\0') {
                         Ok(path)
                     } else {
                         Err("worktrees.directory 无法在目标机器上展开为绝对路径".to_string())
@@ -1021,7 +1021,7 @@ fn spawn_worktree(
                     UiEvent::WorktreePlace { purpose: WorktreeProbe::OpenCheckout, result }
                 }
                 WorktreeJob::Exec { kind, line, cwd, on } => {
-                    let result = terminals.exec(
+                    let result = terminals.exec_sh(
                         &line, Some(&cwd), probe::probe_env(), on.as_deref(), WORKTREE_TIMEOUT,
                     ).await;
                     UiEvent::WorktreeDone { kind, result }

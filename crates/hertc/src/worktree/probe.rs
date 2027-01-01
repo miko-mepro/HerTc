@@ -8,7 +8,7 @@ use std::time::Duration;
 use hc_proto::client::CallError;
 use hertc_engine::terminal::{ExecError, ExecResult, Terminals};
 
-use crate::git::probe::{PROBE_TIMEOUT, probe_env};
+use crate::git::probe::{PROBE_TIMEOUT, absolute_path, probe_env};
 use crate::worktree::model::{CreatePlan, RawEntry};
 
 /// 只读命令的环境前缀：不因凭据提示挂住，不写可选锁。
@@ -30,10 +30,10 @@ pub async fn list(
     timeout: Duration,
 ) -> Result<Vec<RawEntry>, WorktreeError> {
     let line = format!("{} -z", list_line());
-    let result = terminals.exec(&line, Some(cwd), probe_env(), machine, timeout).await?;
+    let result = terminals.exec_sh(&line, Some(cwd), probe_env(), machine, timeout).await?;
     let legacy = result.code == Some(129) && !result.timed_out && result.signal.is_none();
     let result = if legacy {
-        terminals.exec(list_line(), Some(cwd), probe_env(), machine, timeout).await?
+        terminals.exec_sh(list_line(), Some(cwd), probe_env(), machine, timeout).await?
     } else {
         result
     };
@@ -45,7 +45,7 @@ pub async fn list(
     for batch in entries.chunks_mut(16) {
         let mut line = String::from("set --");
         for entry in batch.iter() {
-            if !entry.path.starts_with('/') {
+            if !absolute_path(&entry.path) {
                 return Err(WorktreeError::Reply("worktree 列表缺少绝对路径".into()));
             }
             line.push(' ');
@@ -53,16 +53,18 @@ pub async fn list(
         }
         line.push_str(r#"
 for path do
-    if cd -P "$path" 2>/dev/null; then printf '%s' "$PWD"; fi
+    if cd -P "$path" 2>/dev/null; then
+        case "$OSTYPE" in msys*) printf '%s' "$(pwd -PW)" ;; *) printf '%s' "$PWD" ;; esac
+    fi
     printf '\000'
 done"#);
-        let result = terminals.exec(&line, Some(cwd), probe_env(), machine, timeout).await?;
+        let result = terminals.exec_sh(&line, Some(cwd), probe_env(), machine, timeout).await?;
         let paths = output_text(&result)?;
         let mut fields = paths.split('\0');
         for entry in batch {
             match fields.next() {
                 Some("") => (),
-                Some(path) if path.starts_with('/') => entry.checkout_path = Some(path.into()),
+                Some(path) if absolute_path(path) => entry.checkout_path = Some(path.into()),
                 _ => return Err(WorktreeError::Reply("worktree 列表的物理路径无效".into())),
             }
         }
@@ -77,21 +79,21 @@ done"#);
 pub const CHECKOUT_PATH_LINE: &str = "\
 prefix=$(git rev-parse --show-prefix) || exit 1
 if [ -n \"$prefix\" ]; then printf '%s\\n' '所选 checkout 的路径已变化' >&2; exit 1; fi
-pwd -P";
+case \"$OSTYPE\" in msys*) pwd -PW ;; *) pwd -P ;; esac";
 
 pub async fn resolve_checkout_path(
     terminals: &Terminals<'_>,
     cwd: &str,
     machine: Option<&str>,
 ) -> Result<String, WorktreeError> {
-    let result = terminals.exec(CHECKOUT_PATH_LINE, Some(cwd), probe_env(), machine, PROBE_TIMEOUT).await?;
+    let result = terminals.exec_sh(CHECKOUT_PATH_LINE, Some(cwd), probe_env(), machine, PROBE_TIMEOUT).await?;
     checkout_path(&result)
 }
 
 pub fn checkout_path(result: &ExecResult) -> Result<String, WorktreeError> {
     let text = output_text(result)?;
     let cwd = text.strip_suffix('\n').unwrap_or(&text);
-    if !cwd.starts_with('/') || cwd.contains('\0') {
+    if !absolute_path(cwd) || cwd.contains('\0') {
         return Err(WorktreeError::Reply("未取得所选 checkout 的绝对路径".into()));
     }
     Ok(cwd.to_owned())
@@ -195,7 +197,7 @@ pub fn branch_exists(result: &ExecResult) -> Result<bool, WorktreeError> {
 pub fn directory_line(directory: &str) -> Option<String> {
     directory.starts_with('~').then(|| {
         let path = shell_path(directory);
-        format!(r#"case "${{HOME-}}" in /*) printf '%s' {path} ;; *) printf '%s\n' 'worktrees.directory 需要目标机器的绝对 HOME' >&2; exit 1 ;; esac"#)
+        format!(r#"case "$OSTYPE" in msys*) dir=$(cygpath -am {path}) || exit 1; printf '%s' "$dir" ;; *) case "${{HOME-}}" in /*) printf '%s' {path} ;; *) printf '%s\n' 'worktrees.directory 需要目标机器的绝对 HOME' >&2; exit 1 ;; esac ;; esac"#)
     })
 }
 
@@ -354,6 +356,7 @@ impl From<ExecError> for WorktreeError {
             ExecError::Call(CallError::Unsupported { method, reason }) => {
                 WorktreeError::Unsupported(format!("{method} 不可用：{reason}"))
             }
+            ExecError::MissingShell => WorktreeError::Call(error.to_string()),
             ExecError::Call(error) => WorktreeError::Call(error.to_string()),
             ExecError::Base64(field) => {
                 WorktreeError::Reply(format!("machine.exec 的 {field} 不是 base64"))

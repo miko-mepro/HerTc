@@ -30,8 +30,6 @@ ANNOUNCEMENT_PATH = ROOT / "distribution" / "product-announcement.json"
 PLATFORM_ASSETS = {
     "linux-x86_64": "hertc-linux-x86_64",
     "linux-aarch64": "hertc-linux-aarch64",
-    "macos-x86_64": "hertc-macos-x86_64",
-    "macos-aarch64": "hertc-macos-aarch64",
     "windows-x86_64": "hertc-windows-x86_64.exe",
 }
 
@@ -331,7 +329,9 @@ def command_check(args: argparse.Namespace) -> int:
     assets = canonical["assets"]
     if args.distribution:
         if set(assets) != set(PLATFORM_ASSETS):
-            raise ManifestError("发布需要完整的五个平台安装文件")
+            raise ManifestError("发布需要 Linux x86_64、Linux ARM64 和 Windows x64 三个平台安装文件")
+        if any(Path(args.distribution).glob("hertc-macos-*")):
+            raise ManifestError("发行目录中仍有已停止维护的 macOS 安装文件")
         for platform, name in PLATFORM_ASSETS.items():
             path = Path(args.distribution) / name
             entry = assets[platform]

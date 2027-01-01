@@ -12,7 +12,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: 核对发布分支、版本及五个平台的安装文件
+      - name: 核对发布分支、版本及三个平台的安装文件
         run: |
           git merge-base --is-ancestor HEAD origin/public
           python3 scripts/release-manifest.py check --tag "$GITHUB_REF_NAME" --distribution distribution

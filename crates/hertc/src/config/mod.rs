@@ -2473,7 +2473,7 @@ fn read_worktrees(
                 Some(_) => diagnostics.push(Diagnostic {
                     key: key.clone(),
                     line: line_of(text, key),
-                    message: "必须是以 / 或 ~ 开头的目录".to_string(),
+                    message: "必须是绝对路径或以 ~ 开头的目录".to_string(),
                 }),
                 None => diagnostics.push(Diagnostic {
                     key: key.clone(),
@@ -2490,11 +2490,11 @@ fn read_worktrees(
     }
 }
 
-/// 目录必须能由目标机器的 shell 直接使用：非空、无控制字符、以 `/` 或 `~` 开头。
+/// 目录必须能由目标机器的 shell 直接使用：非空、无控制字符、绝对路径或以 `~` 开头。
 fn usable_directory(directory: &str) -> bool {
     !directory.is_empty()
         && !directory.chars().any(char::is_control)
-        && (directory.starts_with('/') || directory.starts_with('~'))
+        && (crate::git::probe::absolute_path(directory) || directory.starts_with('~'))
 }
 
 /// 键所在行（1 起）：第一处包含该键的行；找不到时为 1。

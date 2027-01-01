@@ -37,9 +37,7 @@ detect_platform() {
     arch=$(uname -m 2>/dev/null || echo unknown)
     case "$os" in
         Linux) os=linux ;;
-        Darwin) os=macos
-            if [ "$(sysctl -in sysctl.proc_translated 2>/dev/null || true)" = 1 ]; then arch=arm64; fi ;;
-        *) die "支持 Linux 和 macOS；Windows x64 请在 PowerShell 运行 install.ps1" ;;
+        *) die "此脚本只支持 Linux x86_64 和 ARM64；Windows x64 请在 PowerShell 运行 install.ps1" ;;
     esac
     case "$arch" in
         x86_64|amd64) arch=x86_64 ;;

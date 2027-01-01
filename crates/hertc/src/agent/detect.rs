@@ -9,7 +9,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use hertc_agent::{
     Agent, AgentDetection, AgentState, ForegroundProcess, detect_agent_with_osc, foreground_job,
-    identify_agent_in_job,
+    identify_agent_in_job, parse_agent_label,
 };
 use hc_proto::terminal::Terminal;
 
@@ -31,11 +31,17 @@ pub enum TextSource {
     Core,
 }
 
-/// 从 core 的前台进程识别 agent。
-///
-/// 识别 seam 是 [`hertc_agent::ForegroundJob`]：进程组号取前台进程组组长的
-/// pid，进程列表恒为组长自身。
+/// 优先识别 foreground。Windows 上它可能仍是 pwsh.exe，此时取当前根状态的 app。
 pub fn foreground_agent(terminal: &Terminal) -> Option<Agent> {
+    foreground_process_agent(terminal).or_else(|| {
+        if !terminal.is_live_reporter() {
+            return None;
+        }
+        parse_agent_label(&terminal.status.as_ref()?.app)
+    })
+}
+
+fn foreground_process_agent(terminal: &Terminal) -> Option<Agent> {
     let foreground = terminal.foreground.as_ref()?;
     let pid = u32::try_from(foreground.pid).ok()?;
     let job = foreground_job(Some(ForegroundProcess::new(

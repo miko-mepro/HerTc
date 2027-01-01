@@ -1,5 +1,5 @@
 // HERDR_INTEGRATION_ID=pi
-// HERDR_INTEGRATION_VERSION=2
+// HERDR_INTEGRATION_VERSION=3
 // 本文件由 integration 安装并整体覆盖；自定义扩展放在同目录其它文件。
 // 职责：在 OSC7577_TOKEN 存在时，把本会话写成 core 的恢复指令，并上报状态与上下文用量。
 // 前置条件：运行在 pi 的进程内，标准输出就是 pane 的终端。
@@ -8,6 +8,7 @@
 import { Buffer } from "node:buffer";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { isAbsolute } from "node:path";
 
 const TOKEN = process.env.OSC7577_TOKEN;
 const AGENT = "pi";
@@ -28,7 +29,7 @@ function emitResume(sessionId: string): void {
     return;
   }
   const cwd = process.cwd();
-  if (!cwd.startsWith("/")) {
+  if (!isAbsolute(cwd)) {
     return;
   }
   const time = Math.floor(Date.now() / 1000);
@@ -42,7 +43,7 @@ function emitState(state: AgentState): void {
   if (!TOKEN) {
     return;
   }
-  process.stdout.write(`\x1b]7501;state=${state}\x1b\\`);
+  process.stdout.write(`\x1b]7501;state=${state}:app=${AGENT}\x1b\\`);
 }
 
 const CONTEXT_LABEL = "context";
