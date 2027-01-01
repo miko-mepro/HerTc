@@ -1,33 +1,44 @@
 {
   "revision": 0,
-  "version": "1.1.0",
+  "version": "1.1.1",
   "core_min_version": "0.1.23",
   "core_protocol": 1,
-  "notes": "本次更新为宽屏展开侧栏新增 **Folder** 按钮与 **agents** 两行分组树。\n\n- **侧栏左下角 Folder 按钮**：宽布局展开侧栏且空间足够时，在左下角提供 2×2 点击区域（图标占 1×1，位于 `«` 同行左侧），点击异步打开松开鼠标时聚焦 pane 的实时工作目录（优先取 `foreground.cwd`，其次 `cwd`）。仅对可确认本机的有效目录调用系统资源管理器（支持 Linux、macOS、Windows、WSL），远程、断线或归属不明时弱化显示并提示原因。\n- **agents 区 `grouped` 分组树**：宽布局展开侧栏处于 `grouped` 模式且无自定义 `sort` 的 `agent_view` 时，按 `(endpoint, space)` 一层分组，默认仅展开当前 `space`，切换 `space` 或通过快捷键跳转时自动收敛并滚入视口；左键点击组头可手动展开/收起（当前 `space` 未变化时不弹回），折叠态活动组头承接高亮底色，组头右键静默不弹菜单。\n- **两行组头与紧凑子项**：组头固定 2 行高，首行显示聚合最高优先级状态图标、`space` 名（多 endpoint 带标识）与 `▸` / `▾`，次行缩进按优先级汇总状态数量（支持中英文）；展开子项沿用 `├─` / `└─` / `│` 树线，未自定义 `rows` / `rows_by_agent` 时采用紧凑单行 `[state_icon, tab, agent]`（空 `tab` 省略），组内无 `row_gap`、组间保留 `agents.row_gap`。\n- **边界与兼容**：离线缓存分组同样以 `DIM` 样式分组并允许展开/收起；`priority` 模式、带自定义 `sort` 的 `agent_view`、`compact` 四列侧栏和单列移动布局保持平铺；折叠状态仅保存在运行期内存，不改动 `preferences.toml` 或既有配置键。",
+  "notes": "## Windows 安装与使用\n\n- PowerShell 安装脚本会补装缺失的 hc，已有 hc 时自动执行 `hc update`，并将两个程序的安装目录加入当前 PowerShell 和用户 Path。重复安装会保留原有路径。\n- 修复关闭 space 和打开集成页时出现的命令错误。Git、worktree 和集成脚本会自动查找 Git for Windows 提供的 `sh.exe`，支持带盘符、空格和中文的目录。\n- 修复首次启动后进入集成页可能触发的主线程栈溢出。\n\n## agents 与集成\n\n- 当 foreground 仍显示 PowerShell 时，侧栏可依据 terminal 当前上报的应用名称识别 Pi 和 OpenCode。\n- Pi 和 OpenCode 集成现在会上报应用名称，并支持 Windows 绝对路径。使用旧版集成的用户请在设置中更新集成，然后重启对应的 agent。\n\n## 平台支持\n\n从本版起停止维护和发布 macOS 版本。继续提供 Linux x86_64、Linux ARM64 和 Windows x64 版本。",
   "announcement": null,
   "assets": {
     "linux-aarch64": {
-      "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/5454f7471b600d5d6b83df94125441dcd2c508ab/distribution/hertc-linux-aarch64",
-      "sha256": "0c9241863f54939cf1e44c281376ddc58a2e37fee7115cb22cd3a708edf6420f"
+      "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/c065a65cea4e23039f3a48696cb8aeb55b997f4f/distribution/hertc-linux-aarch64",
+      "sha256": "e14943bfac06b3858e6e185fed983d8040180980cfe2bc0d2ca55256ed4309d9"
     },
     "linux-x86_64": {
-      "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/5454f7471b600d5d6b83df94125441dcd2c508ab/distribution/hertc-linux-x86_64",
-      "sha256": "82d6dc88bae44db7d24ce1a856a18f7c3d014c0af49dd3a034faabe54ae26235"
-    },
-    "macos-aarch64": {
-      "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/5454f7471b600d5d6b83df94125441dcd2c508ab/distribution/hertc-macos-aarch64",
-      "sha256": "d6af9ccc1b2919ea058f5a09e84d6812e8484750b23dea2da9ebcb5427290927"
-    },
-    "macos-x86_64": {
-      "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/5454f7471b600d5d6b83df94125441dcd2c508ab/distribution/hertc-macos-x86_64",
-      "sha256": "8ce81137a508330dc1fd82e8e253fefa670a0e897f3d7bd94cc2e6d2a9f204de"
+      "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/c065a65cea4e23039f3a48696cb8aeb55b997f4f/distribution/hertc-linux-x86_64",
+      "sha256": "4152a786406fb30a2aea3d66966cd320c2df39bc8a1ac04ad1926f333282c759"
     },
     "windows-x86_64": {
-      "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/5454f7471b600d5d6b83df94125441dcd2c508ab/distribution/hertc-windows-x86_64.exe",
-      "sha256": "2d5846e80afd4e568e9f93f7d3e80df1e81b1375952899731577884c93144d6f"
+      "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/c065a65cea4e23039f3a48696cb8aeb55b997f4f/distribution/hertc-windows-x86_64.exe",
+      "sha256": "4d267023b2e8f205930d7699c8aa859215d3bf62ecd81f6b7b4c4e12c3eba133"
     }
   },
   "releases": {
+    "1.1.1": {
+      "revision": 0,
+      "version": "1.1.1",
+      "notes": "## Windows 安装与使用\n\n- PowerShell 安装脚本会补装缺失的 hc，已有 hc 时自动执行 `hc update`，并将两个程序的安装目录加入当前 PowerShell 和用户 Path。重复安装会保留原有路径。\n- 修复关闭 space 和打开集成页时出现的命令错误。Git、worktree 和集成脚本会自动查找 Git for Windows 提供的 `sh.exe`，支持带盘符、空格和中文的目录。\n- 修复首次启动后进入集成页可能触发的主线程栈溢出。\n\n## agents 与集成\n\n- 当 foreground 仍显示 PowerShell 时，侧栏可依据 terminal 当前上报的应用名称识别 Pi 和 OpenCode。\n- Pi 和 OpenCode 集成现在会上报应用名称，并支持 Windows 绝对路径。使用旧版集成的用户请在设置中更新集成，然后重启对应的 agent。\n\n## 平台支持\n\n从本版起停止维护和发布 macOS 版本。继续提供 Linux x86_64、Linux ARM64 和 Windows x64 版本。",
+      "assets": {
+        "linux-x86_64": {
+          "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/c065a65cea4e23039f3a48696cb8aeb55b997f4f/distribution/hertc-linux-x86_64",
+          "sha256": "4152a786406fb30a2aea3d66966cd320c2df39bc8a1ac04ad1926f333282c759"
+        },
+        "linux-aarch64": {
+          "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/c065a65cea4e23039f3a48696cb8aeb55b997f4f/distribution/hertc-linux-aarch64",
+          "sha256": "e14943bfac06b3858e6e185fed983d8040180980cfe2bc0d2ca55256ed4309d9"
+        },
+        "windows-x86_64": {
+          "url": "https://raw.githubusercontent.com/miko-mepro/HerTc/c065a65cea4e23039f3a48696cb8aeb55b997f4f/distribution/hertc-windows-x86_64.exe",
+          "sha256": "4d267023b2e8f205930d7699c8aa859215d3bf62ecd81f6b7b4c4e12c3eba133"
+        }
+      }
+    },
     "1.1.0": {
       "revision": 0,
       "version": "1.1.0",
