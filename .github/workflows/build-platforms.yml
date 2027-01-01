@@ -55,12 +55,15 @@ jobs:
           "./$ASSET" --version | grep -Fx "hertc $version"
       - name: Prepare local install manifest
         shell: bash
+        env:
+          PYTHONUTF8: '1'
+          PYTHONIOENCODING: utf-8
         run: |
           mkdir smoke
           cp distribution/latest.json smoke/latest.json
           platform=${ASSET#hertc-}
           python scripts/release-manifest.py update --keep-announcement --manifest smoke/latest.json \
-            --asset "${platform%.exe}=$ASSET" --assets-base "$(python -c 'from pathlib import Path; print(Path.cwd().as_uri())')"
+            --asset "${platform%.exe}=$ASSET" --assets-base "$(python -c 'from pathlib import Path; print(Path.cwd().as_uri(), end="")')"
       - if: runner.os == 'Linux'
         name: Verify Linux installation
         run: |
